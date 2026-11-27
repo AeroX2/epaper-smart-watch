@@ -422,6 +422,12 @@ void WatchApplication::writePowerLog(uint8_t type) {
     r.idle_ms = watchdog_.hangLr();
     r.awake_ms = watchdog_.watchdogResetsInARow();
     r.renders = watchdog_.lastBootStage();  // where a hung start-up stopped
+    // The system clock at start: source (0 MSI, 1 HSI16, 2 HSE, 3 PLL) +
+    // 0x10 if it had to be set up again, MHz before, MHz now.
+    r.ble_rx = static_cast<uint16_t>(boot_clock_source_ |
+                                     (clock_repairs_ != 0 ? 0x10U : 0U));
+    r.display_cs = boot_clock_mhz_;
+    r.ble_tx = static_cast<uint16_t>(HAL_RCC_GetSysClockFreq() / 1000000UL);
     // When each start-up stage began (10 ms units), to see a slow one.
     auto stage_at = [&](uint8_t stage) {
       return clamp16(WatchWatchdog::bootStageMs(stage) / 10);
@@ -1610,7 +1616,29 @@ void WatchApplication::pollButtons() {
   }
 }
 
+extern "C" void SystemClock_Config(void);
+extern "C" void configIPClock(void);
+
+// The system clock should be the 64 MHz PLL. Starts on battery after a
+// Bluetooth install ran about 5x slow and never recovered until USB was
+// plugged in; if the clock set-up did not take, do it again (the same
+// repair WatchPower makes after Stop). Returns whether it had to.
+bool WatchApplication::ensureSystemClock() {
+  if (LL_RCC_GetSysClkSource() == LL_RCC_SYS_CLKSOURCE_STATUS_PLL) {
+    return false;
+  }
+  configIPClock();
+  SystemClock_Config();
+  ++clock_repairs_;
+  return true;
+}
+
 void WatchApplication::setup() {
+  // What the clock was when the application started (boot record).
+  boot_clock_source_ = static_cast<uint8_t>(LL_RCC_GetSysClkSource() >>
+                                            RCC_CFGR_SWS_Pos);
+  boot_clock_mhz_ = static_cast<uint8_t>(HAL_RCC_GetSysClockFreq() / 1000000UL);
+  ensureSystemClock();
   configureGpio();
   watchdog_.begin();
   WatchWatchdog::bootStage(1);
@@ -1695,6 +1723,9 @@ void WatchApplication::setup() {
 
 void WatchApplication::loop() {
   WatchWatchdog::feed();
+  if (ensureSystemClock()) {
+    Serial.println(F("[WARN] System clock was not the PLL; set it up again."));
+  }
   watchdog_.service();
   if (i2c_.recoverIfStormed()) {
     Serial.println(F("[WARN] I2C interrupt storm broken; bus restarted."));

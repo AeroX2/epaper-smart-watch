@@ -36,6 +36,10 @@ struct __attribute__((packed)) PowerLogRecord {
                          // battery, radio, USB, other
                          // (boot records: sleeps, stops and wake[] hold the
                          // time start-up stages 1-9 began, in 10 ms units)
+                         // (boot records: ble_rx = system clock source at
+                         // start, 0 MSI 1 HSI16 2 HSE 3 PLL, +0x10 if it was
+                         // set up again; display_cs = its MHz then, ble_tx =
+                         // MHz after)
   uint16_t battery_mv;
   uint8_t battery_pct;
   uint8_t busy_seen;     // WatchSleepBusy bits seen (boot: deep sleep mode)

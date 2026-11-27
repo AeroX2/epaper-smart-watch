@@ -50,6 +50,7 @@ class WatchApplication {
   void loadStoredSettings();
   void persistSettings();
   void serviceBleTransport();
+  bool ensureSystemClock();
   void syncButtonCorners();
   void forgetPhone();
   void printStorageStatus();
@@ -204,6 +205,9 @@ class WatchApplication {
   uint32_t renders_ = 0;          // display refreshes since boot
   // While queued presses are handled, renders wait and happen once.
   bool defer_render_ = false;
+  uint8_t boot_clock_source_ = 0;
+  uint8_t boot_clock_mhz_ = 0;
+  uint16_t clock_repairs_ = 0;
   // CPU2 has not taken an outgoing packet since this time (0 = it has).
   uint32_t ble_stuck_since_ms_ = 0;
   static constexpr uint32_t BLE_STUCK_RESTART_MS = 5000;
