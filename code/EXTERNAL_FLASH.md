@@ -24,6 +24,7 @@ IO2/WP# PD6, IO3/HOLD# PD7.
 | Range | Owner | Use |
 |---|---|---|
 | `0x000000`–`0x00FFFF` | application | Config store (settings, bond keys, step history, power policy, button layout). Format is private to the application. The bootloader never touches it. |
+| `0x040000`–`0x0FFFFF` | application | Climate log: a ring of 32-byte `ClimateLogRecord`s (`include/watch_climate_log.h`), one a minute, about 17 days: temperature, humidity and pressure with the accelerometer, steps and charging state, to calibrate the sensor's heat compensation. Same sequence-number and CRC-32 scheme as the power log (`WatchFlashRing`). Console `*` dumps it, `#` twice erases it; `tools/climate_log.py` reads and summarises it. |
 | `0x100000`–`0x100FFF` | both | OTA header sector |
 | `0x101000`–`0x1BAFFF` | application writes, bootloader reads | Staged firmware image (max 761856 bytes) |
 | `0x200000`–`0x3FFFFF` | application | Power log: a ring of 64-byte `PowerLogRecord`s (`include/watch_power_log.h`), one a minute, about 22 days. Records carry a sequence number and a CRC-32; the oldest 4 KiB sector is erased when the ring wraps. Console `c` dumps it, `C` twice erases it; `tools/power_log.py` reads and summarises it. The bootloader never touches it. |

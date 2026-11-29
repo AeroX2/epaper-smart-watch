@@ -16,6 +16,7 @@
 #include "watch_display.h"
 #include "watch_power.h"
 #include "watch_power_log.h"
+#include "watch_climate_log.h"
 #include "watch_rtc.h"
 #include "watch_dfu.h"
 #include "watch_flash.h"
@@ -120,6 +121,7 @@ class WatchApplication {
   WatchAlarm alarm_;
   WatchPower power_;
   WatchPowerLog power_log_;
+  WatchClimateLog climate_log_;
 
   static WatchApplication* instance_;
   bool in_background_ = false;
@@ -190,6 +192,14 @@ class WatchApplication {
   static constexpr uint32_t POWER_LOG_INTERVAL_MS = 60000;
   void writePowerLog(uint8_t type);
   void servicePowerLog();
+  // One climate-log record a minute, written with the power-log record.
+  void writeClimateLog();
+  bool readEnvironment();
+  uint32_t climate_log_steps_ = 0;
+  bool climate_log_steps_set_ = false;
+  uint32_t climate_log_renders_ = 0;
+  uint32_t climate_log_clear_armed_ms_ = 0;
+  EnvironmentReading last_environment_{};
   uint32_t power_log_ms_ = 0;
   WatchPower::Totals power_log_totals_{};
   uint32_t power_log_ble_rx_ = 0;

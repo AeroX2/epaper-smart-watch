@@ -111,6 +111,8 @@ void WatchApplication::printHelp() {
   Serial.println(F("  n  show the next sample notification pop-up"));
   Serial.println(F("  c  dump the power log as CSV (tools/power_log.py reads it)"));
   Serial.println(F("  C  twice: erase the power log"));
+  Serial.println(F("  *  dump the climate log as CSV (tools/climate_log.py reads it)"));
+  Serial.println(F("  #  twice: erase the climate log"));
   Serial.println(F("  p  forget the bonded phone (erase the stored link key)"));
   Serial.println(F("  f  reboot into resident STM32 USB DFU"));
   Serial.println(F("  %  hang on purpose (tests the watchdog and hang monitor)"));
@@ -299,23 +301,7 @@ void WatchApplication::updateUiSensors() {
   const uint32_t now = millis();
   if (!model_.environment_valid ||
       now - environment_read_ms_ >= ENVIRONMENT_INTERVAL_MS) {
-    environment_read_ms_ = now;
-    EnvironmentReading environment{};
-    model_.environment_valid =
-        diagnostics_.environmentReady() && environment_.read(environment);
-    if (model_.environment_valid) {
-      model_.temperature_tenths_c =
-          static_cast<int16_t>(lroundf(environment.temperature_c * 10.0f));
-      model_.pressure_hpa =
-          static_cast<uint16_t>(lroundf(environment.pressure_hpa));
-      model_.pressure_pa =
-          static_cast<uint32_t>(lroundf(environment.pressure_hpa * 100.0f));
-      model_.humidity_percent =
-          environment.has_humidity
-              ? static_cast<uint8_t>(constrain(
-                    lroundf(environment.humidity_percent), 0L, 100L))
-              : 0;
-    }
+    readEnvironment();
   }
 
   activity_.pollSteps();
@@ -328,6 +314,30 @@ void WatchApplication::updateUiSensors() {
   model_.bluetooth_connected = ble_.connected();
   model_.secure_link_available = config_.available();
   model_.phone_bonded = ble_.bond().valid;
+}
+
+// Reads the BME280 into the model. The raw reading is kept for the
+// climate log.
+bool WatchApplication::readEnvironment() {
+  environment_read_ms_ = millis();
+  EnvironmentReading environment{};
+  model_.environment_valid =
+      diagnostics_.environmentReady() && environment_.read(environment);
+  if (model_.environment_valid) {
+    last_environment_ = environment;
+    model_.temperature_tenths_c =
+        static_cast<int16_t>(lroundf(environment.temperature_c * 10.0f));
+    model_.pressure_hpa =
+        static_cast<uint16_t>(lroundf(environment.pressure_hpa));
+    model_.pressure_pa =
+        static_cast<uint32_t>(lroundf(environment.pressure_hpa * 100.0f));
+    model_.humidity_percent =
+        environment.has_humidity
+            ? static_cast<uint8_t>(constrain(
+                  lroundf(environment.humidity_percent), 0L, 100L))
+            : 0;
+  }
+  return model_.environment_valid;
 }
 
 void WatchApplication::readBattery() {
@@ -477,6 +487,69 @@ void WatchApplication::writePowerLog(uint8_t type) {
 void WatchApplication::servicePowerLog() {
   if (millis() - power_log_ms_ >= POWER_LOG_INTERVAL_MS) {
     writePowerLog(PowerLogRecord::TYPE_INTERVAL);
+    writeClimateLog();
+  }
+}
+
+// A fresh BME280 and BMA400 reading (about 10 ms awake) with the state that
+// heats the sensor: charging, the front light, display refreshes, and wrist
+// movement (steps, and the orientation from minute to minute).
+void WatchApplication::writeClimateLog() {
+  if (!climate_log_.available() || !ota_.idle()) {
+    return;
+  }
+  ClimateLogRecord r{};
+  uint8_t flags = 0;
+  if (readEnvironment()) {
+    flags |= ClimateLogRecord::FLAG_ENVIRONMENT_VALID;
+    r.temperature_cc = static_cast<int16_t>(
+        constrain(lroundf(last_environment_.temperature_c * 100.0f), -32768L,
+                  32767L));
+    r.humidity_cp = static_cast<uint16_t>(
+        constrain(lroundf(last_environment_.humidity_percent * 100.0f), 0L,
+                  10000L));
+    r.pressure_2pa = static_cast<uint16_t>(constrain(
+        lroundf(last_environment_.pressure_hpa * 50.0f), 0L, 65535L));
+  }
+  AccelReading accel{};
+  if (diagnostics_.accelerometerReady() && accelerometer_.read(accel)) {
+    flags |= ClimateLogRecord::FLAG_ACCEL_VALID;
+    auto g64 = [](float g) {
+      return static_cast<int8_t>(constrain(lroundf(g * 64.0f), -128L, 127L));
+    };
+    r.accel_x = g64(accel.x_g);
+    r.accel_y = g64(accel.y_g);
+    r.accel_z = g64(accel.z_g);
+    r.accel_temp_half_c = static_cast<int8_t>(
+        constrain(lroundf(accel.temperature_c * 2.0f), -128L, 127L));
+  }
+  rtc_.updateModel(model_);
+  r.local_epoch = model_.time_valid ? model_.local_epoch : 0;
+  r.uptime_s = millis() / 1000UL;
+  // The day's count is restored from flash some time after start-up, so
+  // the first record only sets the baseline. It restarts at midnight.
+  if (!climate_log_steps_set_) {
+    climate_log_steps_ = model_.steps;
+    climate_log_steps_set_ = true;
+  }
+  const uint32_t steps = model_.steps >= climate_log_steps_
+                             ? model_.steps - climate_log_steps_
+                             : model_.steps;
+  climate_log_steps_ = model_.steps;
+  r.steps = static_cast<uint16_t>(steps > 0xFFFFUL ? 0xFFFFUL : steps);
+  const uint32_t renders = renders_ - climate_log_renders_;
+  climate_log_renders_ = renders_;
+  r.renders = static_cast<uint8_t>(renders > 255UL ? 255UL : renders);
+  r.battery_mv = model_.battery_valid ? model_.battery_millivolts : 0;
+  if (power_.usbPowered()) flags |= ClimateLogRecord::FLAG_USB_POWER;
+  if (model_.charging) flags |= ClimateLogRecord::FLAG_CHARGING;
+  if (display_light_on_) flags |= ClimateLogRecord::FLAG_LIGHT_ON;
+  if (ble_.ready()) flags |= ClimateLogRecord::FLAG_RADIO_ON;
+  if (ble_.connected()) flags |= ClimateLogRecord::FLAG_CONNECTED;
+  if (model_.time_valid) flags |= ClimateLogRecord::FLAG_TIME_VALID;
+  r.flags = flags;
+  if (!climate_log_.append(r)) {
+    Serial.println(F("[WARN] Climate log record not written."));
   }
 }
 
@@ -635,6 +708,7 @@ void WatchApplication::printStorageStatus() {
   flash_.printStatus(Serial);
   config_.printStatus(Serial);
   power_log_.printStatus(Serial);
+  climate_log_.printStatus(Serial);
   ota_.printStatus(Serial);
   Serial.print(F("Secure link: "));
   Serial.print(model_.secure_link ? F("ON") : F("OFF"));
@@ -1502,6 +1576,19 @@ void WatchApplication::handleCommand(char command) {
         Serial.println(F("Send C again within 3 s to erase the power log."));
       }
       break;
+    case '*':
+      climate_log_.dump(Serial);
+      break;
+    case '#':
+      if (climate_log_clear_armed_ms_ != 0 &&
+          millis() - climate_log_clear_armed_ms_ <= 3000) {
+        climate_log_clear_armed_ms_ = 0;
+        climate_log_.clear(Serial);
+      } else {
+        climate_log_clear_armed_ms_ = millis();
+        Serial.println(F("Send # again within 3 s to erase the climate log."));
+      }
+      break;
     case 'h': case 'H': case '?': printHelp(); break;
     case '\r': case '\n': case ' ': case '\t': break;
     default:
@@ -1698,6 +1785,7 @@ void WatchApplication::setup() {
   }
   WatchWatchdog::bootStage(9);
   power_log_.begin(flash_, Serial);
+  climate_log_.begin(flash_, Serial);
   writePowerLog(PowerLogRecord::TYPE_BOOT);
   printHelp();
   updateUiSensors();
