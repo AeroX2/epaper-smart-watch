@@ -158,10 +158,9 @@ void WatchPower::begin(WatchRtc& rtc, bool reset_by_watchdog, Print& out) {
 
   out.println(F(
       "[PASS] Interrupt wake armed: buttons, BMA400, MAX17048, RTC/USB/radio."));
-  if (reset_by_watchdog_ || stop_fault_) {
+  if (stop_fault_) {
     out.println(F(
-        "[WARN] Deep sleep disabled for this boot (watchdog reset or a reset "
-        "inside Stop mode)."));
+        "[WARN] Deep sleep disabled for this boot (reset inside Stop mode)."));
   }
   if (!backstop_ok_) {
     out.println(F(
@@ -195,9 +194,6 @@ uint16_t WatchPower::blockers(bool radio_on, uint8_t busy) const {
   uint16_t blocks = 0;
   if (mode_ == DeepSleepMode::Off) {
     blocks |= SLEEP_BLOCK_SETTING;
-  }
-  if (reset_by_watchdog_) {
-    blocks |= SLEEP_BLOCK_WATCHDOG_RESET;
   }
   if (stop_fault_) {
     blocks |= SLEEP_BLOCK_STOP_FAULT;
