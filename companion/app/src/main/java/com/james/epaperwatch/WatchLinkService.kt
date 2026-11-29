@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.james.epaperwatch.bridge.CalendarBridge
+import com.james.epaperwatch.bridge.SunBridge
 import com.james.epaperwatch.bridge.CallBridge
 import com.james.epaperwatch.bridge.CameraRemote
 import com.james.epaperwatch.bridge.FindPhoneRinger
@@ -57,6 +58,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     private lateinit var alarms: WakeAlarms
     private lateinit var phone: PhoneStateBridge
     private lateinit var calendar: CalendarBridge
+    private lateinit var sun: SunBridge
     private lateinit var media: MediaBridge
     private lateinit var ringer: FindPhoneRinger
     private lateinit var ota: OtaManager
@@ -123,6 +125,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
         }
         ota = OtaManager(handler, this)
         phone = PhoneStateBridge(this, ::onPhoneState).also { it.register() }
+        sun = SunBridge(this, prefs)
         calendar = CalendarBridge(
             this, handler,
             scheduleWake = { delay -> alarms.schedule(ALARM_CALENDAR, delay) },
@@ -264,6 +267,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     fun onCalendarSettingChanged() {
         calendar.refreshRegistration()
         sendCalendar()
+    }
+
+    /** The sunrise setting or the stored location changed. */
+    fun onSunChanged() {
+        sun.message()?.let { sendState(it) }
     }
 
     fun onNotificationAccessGranted() {
@@ -510,6 +518,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
         KEY_PHONE -> phone.phoneMessage()
         "NEXT_ALARM" -> phone.alarmMessage()
         "EVENT" -> calendar.eventMessage()
+        "SUN" -> sun.message()
         "BUTTONS" -> Out.buttons(prefs.buttonLayout)
         KEY_MUSIC -> media.currentMessage()
         else -> null
@@ -526,6 +535,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
                 sendState(phone.timeMessage(), force = true)
                 sendState(phone.alarmMessage())
                 sendCalendar()
+                sun.message()?.let { sendState(it) } // a new day, or a new time zone
             }
             PhoneStateBridge.Kind.PHONE -> {
                 if (!sessionActive) return
@@ -763,7 +773,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
 
         /** State keys in PROTOCOL.md session-start order. */
         private val STATE_KEYS =
-            listOf(KEY_TIME, "SETTINGS", "PHONE", "NEXT_ALARM", "EVENT", "BUTTONS", KEY_MUSIC)
+            listOf(KEY_TIME, "SETTINGS", "PHONE", "NEXT_ALARM", "EVENT", "SUN", "BUTTONS", KEY_MUSIC)
 
         /** The running service, if any. Only touched on the main thread. */
         @SuppressLint("StaticFieldLeak")

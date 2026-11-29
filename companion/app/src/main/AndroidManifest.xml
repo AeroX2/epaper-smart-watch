@@ -27,6 +27,8 @@
     <!-- Health Connect: write the watch step counts (only when the sync option is on). -->
     <uses-permission android:name="android.permission.health.WRITE_STEPS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Approximate only: sunrise and sunset for the watch face. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Camera remote: asked for the first time the watch opens its Camera app. Saving to
          Pictures needs storage access only before Android 10. -->

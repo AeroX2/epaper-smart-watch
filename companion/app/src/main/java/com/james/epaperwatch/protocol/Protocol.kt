@@ -194,6 +194,10 @@ object Out {
             OutMessage("EVENT", listOf(utcSeconds.toString(), t(title, 28)), "EVENT")
         }
 
+    /** Today's sunrise and sunset, minutes after local midnight. */
+    fun sun(rise: Int, set: Int) =
+        OutMessage("SUN", listOf(rise.coerceIn(0, 1439).toString(), set.coerceIn(0, 1439).toString()), "SUN")
+
     fun phone(battery: Int, charging: Boolean, dnd: Boolean) =
         OutMessage("PHONE", listOf(battery.coerceIn(0, 100).toString(), b(charging), b(dnd)), "PHONE")
 

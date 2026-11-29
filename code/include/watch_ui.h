@@ -139,6 +139,10 @@ struct WatchUiModel {
   // Phone-provided UTC epochs, 0 = none.
   uint32_t next_alarm_utc = 0;
   uint32_t event_utc = 0;
+  // Today's sunrise and sunset from the phone, minutes after local midnight
+  // (06:00 and 18:00 until it sends them). The lake clock's sky follows them.
+  int16_t sunrise_minutes = 6 * 60;
+  int16_t sunset_minutes = 18 * 60;
   char event_title[29]{};
 
   bool phone_status_valid = false;

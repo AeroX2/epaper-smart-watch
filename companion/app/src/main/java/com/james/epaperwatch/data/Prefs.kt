@@ -68,6 +68,18 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("calendar", false)
         set(value) = sp.edit().putBoolean("calendar", value).apply()
 
+    /** Send real sunrise and sunset (needs approximate location). */
+    var sunEnabled: Boolean
+        get() = sp.getBoolean("sun", false)
+        set(value) = sp.edit().putBoolean("sun", value).apply()
+    /** Last known place, rounded to 0.01 degrees, or null before the first fix. */
+    val sunLatitude: Double?
+        get() = sp.getString("sun_lat", null)?.toDoubleOrNull()
+    val sunLongitude: Double?
+        get() = sp.getString("sun_lon", null)?.toDoubleOrNull()
+    fun setSunLocation(latitude: Double, longitude: Double) =
+        sp.edit().putString("sun_lat", latitude.toString()).putString("sun_lon", longitude.toString()).apply()
+
     // ---- Per-app notification filters ----
     var deniedApps: Set<String>
         get() = HashSet(sp.getStringSet("denied_apps", emptySet()) ?: emptySet())

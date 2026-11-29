@@ -26,6 +26,7 @@ import com.james.epaperwatch.R
 import com.james.epaperwatch.WatchLinkService
 import com.james.epaperwatch.WatchNotificationListener
 import com.james.epaperwatch.bridge.CalendarBridge
+import com.james.epaperwatch.bridge.SunBridge
 import com.james.epaperwatch.bridge.PixelCameraShutter
 import com.james.epaperwatch.data.Prefs
 import com.james.epaperwatch.data.WatchState
@@ -70,6 +71,7 @@ class MainActivity : Activity() {
     private lateinit var callsSwitch: Switch
     private lateinit var rejectSwitch: Switch
     private lateinit var calendarSwitch: Switch
+    private lateinit var sunSwitch: Switch
 
     /** Set while render() updates widgets so their listeners don't act. */
     private var rendering = false
@@ -96,6 +98,7 @@ class MainActivity : Activity() {
         super.onResume()
         // Returning from system settings (notification access, permissions) may change things.
         if (WatchNotificationListener.isEnabled(this)) WatchLinkService.instance?.onNotificationAccessGranted()
+        if (prefs.sunEnabled && SunBridge.refreshLocation(this, prefs)) WatchLinkService.instance?.onSunChanged()
         render()
     }
 
@@ -135,6 +138,12 @@ class MainActivity : Activity() {
                 } else {
                     toast("Nearby devices permission is needed to talk to the watch")
                 }
+            }
+            REQ_SUN -> {
+                prefs.sunEnabled = granted
+                if (!granted) toast("Location permission denied")
+                SunBridge.refreshLocation(this, prefs)
+                WatchLinkService.instance?.onSunChanged()
             }
             REQ_CALENDAR -> {
                 prefs.calendarEnabled = granted
@@ -467,6 +476,7 @@ class MainActivity : Activity() {
         rejectSwitch.isChecked = prefs.rejectCalls && hasCallPermission()
         rejectSwitch.isEnabled = Build.VERSION.SDK_INT >= 28
         calendarSwitch.isChecked = prefs.calendarEnabled && CalendarBridge.hasPermission(this)
+        sunSwitch.isChecked = prefs.sunEnabled && SunBridge.hasPermission(this)
 
         rendering = false
     }
@@ -679,6 +689,24 @@ class MainActivity : Activity() {
         }
         root.addView(calendarSwitch)
 
+        // ---- Sunrise and sunset ----
+        root.addView(ui.section("SKY", "Sunrise and sunset"))
+        sunSwitch = ui.switchRow(
+            "Real sunrise and sunset",
+            "Dawn, dusk and night on the lake face follow your approximate location",
+        ) { view, on ->
+            if (rendering) return@switchRow
+            if (on && !SunBridge.hasPermission(this)) {
+                view.isChecked = false
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), REQ_SUN)
+            } else {
+                prefs.sunEnabled = on
+                if (on) SunBridge.refreshLocation(this, prefs)
+                WatchLinkService.instance?.onSunChanged()
+            }
+        }
+        root.addView(sunSwitch)
+
         return ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Ui.PAPER)
@@ -690,6 +718,7 @@ class MainActivity : Activity() {
         private const val REQ_PAIR = 1
         private const val REQ_CALENDAR = 2
         private const val REQ_CALLS = 3
+        private const val REQ_SUN = 4
         private const val REQ_HEALTH_RUNTIME = 6
         private const val REQ_HEALTH = 7101
     }

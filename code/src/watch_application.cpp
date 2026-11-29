@@ -1160,6 +1160,13 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       model_.event_utc = update.utc;
       copyPhoneText(model_.event_title, update.text_a);
       return false;
+    case PhoneUpdateType::Sun: {
+      const bool changed = model_.sunrise_minutes != n[0] ||
+                           model_.sunset_minutes != n[1];
+      model_.sunrise_minutes = static_cast<int16_t>(n[0]);
+      model_.sunset_minutes = static_cast<int16_t>(n[1]);
+      return changed && screen == WatchScreen::Clock;
+    }
     case PhoneUpdateType::Phone: {
       const bool dnd_changed = model_.phone_dnd != (n[2] != 0);
       model_.phone_status_valid = true;

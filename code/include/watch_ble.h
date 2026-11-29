@@ -26,6 +26,8 @@ enum class PhoneUpdateType : uint8_t {
                    // text_a=title, text_b=artist
   NextAlarm,       // utc (0 = none)
   Event,           // utc (0 = none), text_a=title
+  Sun,             // number[0..1]=sunrise, sunset (minutes after local
+                   // midnight, today)
   Phone,           // number[0..2]=battery, charging, dnd
   Settings,        // number[0..1]=vibration, quiet; number[2]=tone 0-5 or
                    // -1 when the field is missing (unchanged)

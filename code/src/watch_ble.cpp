@@ -666,6 +666,13 @@ WatchBle::ParseResult WatchBle::parse(char* const* fields, uint8_t count,
     if (!parseUnsigned(field(1), update.utc)) return ParseResult::Parse;
     copyField(update.text_a, field(2), 28);
     update.type = PhoneUpdateType::Event;
+  } else if (strcmp(type, "SUN") == 0) {
+    // At least an hour of day: polar days and nights are not sent.
+    if (!parseInteger(field(1), 0, 1439, n[0]) ||
+        !parseInteger(field(2), 0, 1439, n[1]) || n[1] - n[0] < 60) {
+      return ParseResult::Parse;
+    }
+    update.type = PhoneUpdateType::Sun;
   } else if (strcmp(type, "PHONE") == 0) {
     if (!parseInteger(field(1), 0, 100, n[0]) || !parseFlag(field(2), n[1]) ||
         !parseFlag(field(3), n[2])) {

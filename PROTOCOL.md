@@ -75,7 +75,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 
 1. Phone connects, negotiates MTU, discovers services, enables notifications.
 2. Phone sends `HELLO` (seq'd). Watch replies `ACK`, then `HELLO` and `STATUS`.
-3. Phone then sends, in order: `TIME`, `SETTINGS`, `PHONE`, `NEXT_ALARM`, `EVENT`,
+3. Phone then sends, in order: `TIME`, `SETTINGS`, `PHONE`, `NEXT_ALARM`, `EVENT`, `SUN`,
    `BUTTONS`, `MUSIC`, and current notifications (newest last, max 5).
 
 ## Phone → watch messages
@@ -90,6 +90,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `MUSIC` | `state`, `position`, `duration`, `title`(24), `artist`(24) | `state`: `0` none, `1` playing, `2` paused. `position`/`duration` in seconds at the moment of sending; while playing the watch advances position itself. `0|0|0||` = nothing playing. Sent on change only, not periodically. |
 | `NEXT_ALARM` | `utc` | Phone's next alarm clock, `0` = none. |
 | `EVENT` | `utc`, `title`(28) | Next calendar event starting within 24 h, `0|` = none. |
+| `SUN` | `rise`, `set` | Today's sunrise and sunset at the phone's last known location, in minutes after local midnight (`0`–`1439`, `set` at least 60 after `rise`, else `NAK\|seq\|PARSE`). Sent at session start and when the date or time zone changes; not sent without a location or on polar days and nights. The watch uses 06:00 / 18:00 until it gets one. |
 | `PHONE` | `battery`, `charging`, `dnd` | Phone battery %, `1`/`0` charging, `1`/`0` Do Not Disturb or Silent ringer active (silences both tone and vibration for notifications and calls on the watch). |
 | `SETTINGS` | `vibration`, `quiet`, `tone` | `vibration`/`quiet` `1`/`0`. `tone` = notification alert tone: `0` none, `1` Chirp, `2` Double, `3` Rise, `4` Fall, `5` Triple (missing = unchanged). Phone's stored copy wins at session start. Quiet mode silences the tone; vibration is governed by `vibration`. |
 | `BUTTONS` | `tl`, `tr`, `bl`, `br` | Button layout: the role of the top-left, top-right, bottom-left and bottom-right button, `0` Home/back, `1` Next, `2` Previous, `3` Select. Each role exactly once, else `NAK\|seq\|PARSE`. Stored in the watch's flash; the phone sends it at session start after `SETTINGS`. Corners as seen from the display: top-left SW5, top-right SW4, bottom-left SW2, bottom-right SW3. Default `0\|2\|3\|1` (top-left Home, top-right Previous, bottom-left Select, bottom-right Next). |
