@@ -170,16 +170,8 @@ class WatchApplication {
   uint32_t last_input_ms_ = 0;
 
   // Gestures from the BMA400 (INT1, latched): double tap shows the newest
-  // notification; turning the wrist to look at the watch lights the front
-  // light for GESTURE_LIGHT_MS, at night only.
-  static constexpr uint32_t GESTURE_LIGHT_MS = 5000;
-  // Wrist turn: share of gravity on the face-up axis (0.85 g = within
-  // about 30 degrees of flat).
-  static constexpr float FACE_UP_MIN_G = 0.85f;
-  static constexpr uint8_t NIGHT_FROM_HOUR = 19;  // 19:00 ...
-  static constexpr uint8_t NIGHT_TO_HOUR = 6;     // ... to 06:00
+  // notification.
   bool gestures_ready_ = false;
-  bool gesture_light_ = false;  // the light is on because of a wrist turn
   void serviceGestures(uint8_t wake_events);
   bool screenTimeoutHeld() const;
   void serviceScreenTimeout();

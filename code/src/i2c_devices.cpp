@@ -135,20 +135,10 @@ bool Bma400::configureGestures() {
   tap.quiet_dt = BMA400_QUIET_DT_8_DATA_SAMPLES; // shortest gap between taps
   tap.int_chan = BMA400_INT_CHANNEL_1;
 
-  bma400_orient_int_conf orient{};
-  orient.axes_sel = BMA400_AXIS_XYZ_EN;
-  orient.data_src = BMA400_DATA_SRC_ACC_FILT2;
-  orient.ref_update = BMA400_ORIENT_REFU_ACC_FILT_LP;  // follows the wrist
-  orient.orient_thres = 80;     // 640 mg change (a real turn of the wrist)
-  orient.stability_thres = 16;  // steady within 128 mg ...
-  orient.orient_int_dur = 30;   // ... for 300 ms
-  orient.int_chan = BMA400_INT_CHANNEL_1;
-
   return device_.setTapInterrupt(&tap) == BMA400_OK &&
-         device_.setOrientationChangeInterrupt(&orient) == BMA400_OK &&
          device_.enableInterrupt(BMA400_DOUBLE_TAP_INT_EN, true) ==
              BMA400_OK &&
-         device_.enableInterrupt(BMA400_ORIENT_CHANGE_INT_EN, true) ==
+         device_.enableInterrupt(BMA400_ORIENT_CHANGE_INT_EN, false) ==
              BMA400_OK &&
          device_.enableInterrupt(BMA400_LATCH_INT_EN, true) == BMA400_OK;
 }

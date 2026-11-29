@@ -56,10 +56,10 @@ class Bma400 {
   // Step counter running with no interrupt pin mapped (it is read on a slow
   // cadence instead); data-ready routed to INT1 but disabled.
   bool configureActivityInterrupts();
-  // Double tap (on the face, Z axis) and orientation change on INT1, with
-  // the interrupt latched until readInterruptStatus() so the cause can
-  // always be read. Tap sensing needs the 200 Hz data rate set in begin();
-  // the step counter has its own fixed 100 Hz path and is not affected.
+  // Double tap (on the face, Z axis) on INT1, with the interrupt latched until
+  // readInterruptStatus() so the cause can always be read. Tap sensing needs
+  // the 200 Hz data rate set in begin(); the step counter has its own fixed
+  // 100 Hz path and is not affected.
   bool configureGestures();
   bool readInterruptStatus(uint16_t& status);
   bool readStepCount(uint32_t& count, uint8_t& activity_type);

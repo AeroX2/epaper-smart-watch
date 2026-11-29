@@ -141,7 +141,6 @@ void WatchApplication::runBuzzerTest() {
 }
 
 void WatchApplication::setDisplayLight(bool on) {
-  gesture_light_ = false;  // a deliberate change: the normal timeout applies
   display_light_on_ = on;
   model_.led_ring_on = on;
   display_light_since_ms_ = millis();
@@ -157,12 +156,10 @@ void WatchApplication::toggleDisplayLight() {
 // The front-light boost converter draws milliamps for as long as it is on,
 // asleep or not: never leave it on unattended.
 void WatchApplication::serviceDisplayLight() {
-  const uint32_t timeout =
-      gesture_light_ ? GESTURE_LIGHT_MS : DISPLAY_LIGHT_TIMEOUT_MS;
-  if (!display_light_on_ || millis() - display_light_since_ms_ < timeout) {
+  if (!display_light_on_ ||
+      millis() - display_light_since_ms_ < DISPLAY_LIGHT_TIMEOUT_MS) {
     return;
   }
-  gesture_light_ = false;
   setDisplayLight(false);
   Serial.println(F("Display LED ring: auto-off."));
   if (display_controller_.active() && ui_.screen() == WatchScreen::Settings) {
@@ -1249,25 +1246,6 @@ void WatchApplication::serviceGestures(uint8_t wake_events) {
       peek_since_ms_ = millis();
     }
   }
-
-  if ((status & BMA400_ASSERTED_ORIENT_CH) != 0) {
-    // Looking at the watch: the face points up and lies nearly flat. Face
-    // up reads negative Z on this board (about -1 g on a desk), so turning
-    // the palm up does not count.
-    AccelReading reading{};
-    rtc_.updateModel(model_);
-    const bool night =
-        model_.time_valid &&
-        (model_.hour >= NIGHT_FROM_HOUR || model_.hour < NIGHT_TO_HOUR);
-    if (accelerometer_.read(reading) && reading.z_g <= -FACE_UP_MIN_G) {
-      Serial.println(night ? F("Gesture: wrist turned (night: light).")
-                           : F("Gesture: wrist turned."));
-      if (night && !display_light_on_) {
-        setDisplayLight(true);
-        gesture_light_ = true;
-      }
-    }
-  }
 }
 
 // Things that keep an app open past the timeout: the phone's camera is in
@@ -1699,7 +1677,7 @@ void WatchApplication::setup() {
   WatchWatchdog::bootStage(7);
   gestures_ready_ = accelerometer_.configureGestures();
   WatchWatchdog::bootStage(8);
-  Serial.println(gestures_ready_ ? F("Gestures: double tap, wrist turn.")
+  Serial.println(gestures_ready_ ? F("Gestures: double tap.")
                                  : F("[WARN] Gestures unavailable."));
   alarm_.begin();
   power_.begin(rtc_, watchdog_.resetByWatchdog(), Serial);
@@ -1803,7 +1781,6 @@ void WatchApplication::loop() {
       // console up if VDDUSB detection ever fails.
       power_.noteActivity(WatchPower::BUTTON_HOLD_MS);
       display_light_since_ms_ = millis();
-      gesture_light_ = false;  // in use: the full timeout from now on
     }
   }
   serviceDisplayLight();
