@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import com.james.epaperwatch.protocol.Out
@@ -36,6 +37,7 @@ class PhoneStateBridge(
             addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
         }
         val sticky = if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(this, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -63,7 +65,9 @@ class PhoneStateBridge(
                 readBattery(intent)
                 if (battery != levelBefore || charging != chargingBefore) onChange(Kind.PHONE)
             }
-            NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> onChange(Kind.PHONE)
+            NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED,
+            AudioManager.RINGER_MODE_CHANGED_ACTION,
+            -> onChange(Kind.PHONE)
             AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> onChange(Kind.ALARM)
             Intent.ACTION_TIMEZONE_CHANGED -> {
                 TimeZone.setDefault(null) // make sure the cached default zone is refreshed
@@ -106,17 +110,22 @@ class PhoneStateBridge(
         )
     }
 
-    fun phoneMessage(): OutMessage = Out.phone(battery, charging, isDnd())
+    fun phoneMessage(): OutMessage = Out.phone(battery, charging, isSilenced())
 
     fun alarmMessage(): OutMessage {
         val next = context.getSystemService(AlarmManager::class.java)?.nextAlarmClock
         return Out.nextAlarm((next?.triggerTime ?: 0L) / 1000L)
     }
 
-    private fun isDnd(): Boolean {
+    /** True when Do Not Disturb is active or the phone ringer is set to Silent. */
+    private fun isSilenced(): Boolean {
         val filter = context.getSystemService(NotificationManager::class.java)
-            ?.currentInterruptionFilter ?: return false
-        return filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            ?.currentInterruptionFilter
+        val dnd = filter != null &&
+            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
             filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        val silent = context.getSystemService(AudioManager::class.java)
+            ?.ringerMode == AudioManager.RINGER_MODE_SILENT
+        return dnd || silent
     }
 }

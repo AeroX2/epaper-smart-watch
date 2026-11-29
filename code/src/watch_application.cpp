@@ -949,6 +949,7 @@ void WatchApplication::servicePhoneLink() {
     history_sending_ = false;
     model_.find_phone_active = false;
     model_.phone_status_valid = false;
+    model_.phone_dnd = false;
     bool redraw = ota_.onDisconnect(Serial);
     model_.camera_state = CameraState::Closed;
     // These apps show the link state.
@@ -1025,10 +1026,13 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       storeNotification(static_cast<uint16_t>(n[0]), update.text_a,
                         update.text_b, update.text_c);
       if (n[1] == 1) {
-        // New arrival: vibration follows its own setting, quiet mode only
+        // New arrival: phone DND/silent mutes both vibration and tone;
+        // otherwise vibration follows its own setting and quiet mode
         // silences the tone.
-        alarm_.notifyAlert(model_.vibration_on,
-                           model_.quiet_mode ? 0 : model_.alert_tone);
+        if (!model_.phone_dnd) {
+          alarm_.notifyAlert(model_.vibration_on,
+                             model_.quiet_mode ? 0 : model_.alert_tone);
+        }
         Serial.print(F("Notification alert: "));
         Serial.print(update.text_a);
         Serial.print(F(" / "));
@@ -1054,7 +1058,7 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
         // Calls are the one phone event that deliberately takes the screen.
         model_.call_active = true;
         copyPhoneText(model_.call_caller, update.text_a);
-        if (!model_.quiet_mode) {
+        if (!model_.quiet_mode && !model_.phone_dnd) {
           alarm_.startCallAlert();
         }
         Serial.println(F("Incoming call."));
@@ -1081,12 +1085,17 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       model_.event_utc = update.utc;
       copyPhoneText(model_.event_title, update.text_a);
       return false;
-    case PhoneUpdateType::Phone:
+    case PhoneUpdateType::Phone: {
+      const bool dnd_changed = model_.phone_dnd != (n[2] != 0);
       model_.phone_status_valid = true;
       model_.phone_battery_percent = static_cast<uint8_t>(n[0]);
       model_.phone_charging = n[1] != 0;
       model_.phone_dnd = n[2] != 0;
-      return false;
+      if (model_.phone_dnd) {
+        alarm_.stopCallAlert();
+      }
+      return dnd_changed && screen == WatchScreen::Clock;
+    }
     case PhoneUpdateType::Settings:
       model_.vibration_on = n[0] != 0;
       model_.quiet_mode = n[1] != 0;
