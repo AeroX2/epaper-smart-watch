@@ -158,9 +158,9 @@ constexpr float ARC_LEFT = 24;
 constexpr float ARC_RIGHT = 216;
 constexpr int16_t BANK_Y = 188;    // top of the shore band
 constexpr int16_t ROW1_TOP = 194;  // temperature and humidity digits
-constexpr int16_t ROW2_TOP = 212;  // altitude digits
-constexpr int16_t READING_GAP = 10;
-constexpr int16_t ICON_GAP = 6;
+constexpr int16_t ROW2_TOP = 212;  // daily step count
+constexpr int16_t READING_GAP = 8;
+constexpr int16_t ICON_GAP = 5;
 constexpr int16_t TWILIGHT_MINUTES = 30;  // each of four dusk / dawn steps
 // The phone does not send sunrise and sunset yet, so they are fixed.
 constexpr int16_t SUNRISE_MINUTES = 6 * 60;
@@ -1289,38 +1289,58 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
         top - (font.ascent +
                font.glyphs['0' - font.first_character].y_offset));
   };
-  char temperature[8];
+  char temp_num[8];
   char humidity[8];
-  char altitude[10];
+  char steps_text[12];
   if (model.environment_valid) {
-    snprintf(temperature, sizeof(temperature), "%dC",
+    snprintf(temp_num, sizeof(temp_num), "%d",
              model.temperature_tenths_c / 10);
     snprintf(humidity, sizeof(humidity), "%u%%", model.humidity_percent);
   } else {
-    snprintf(temperature, sizeof(temperature), "--C");
+    snprintf(temp_num, sizeof(temp_num), "--");
     snprintf(humidity, sizeof(humidity), "--%%");
   }
-  // Air pressure from the watch's own sensor (a falling value hints at
-  // worse weather on the way).
-  if (model.environment_valid) {
-    snprintf(altitude, sizeof(altitude), "%uhPa", model.pressure_hpa);
+  if (model.accelerometer_valid) {
+    if (model.steps >= 1000UL) {
+      snprintf(steps_text, sizeof(steps_text), "%lu,%03lu",
+               static_cast<unsigned long>(model.steps / 1000UL),
+               static_cast<unsigned long>(model.steps % 1000UL));
+    } else {
+      snprintf(steps_text, sizeof(steps_text), "%lu",
+               static_cast<unsigned long>(model.steps));
+    }
   } else {
-    snprintf(altitude, sizeof(altitude), "--hPa");
+    snprintf(steps_text, sizeof(steps_text), "--");
   }
   const BitmapFont& reading = WatchAssets::LakeReading18;
   const int16_t reading_half = static_cast<int16_t>(
       (reading.glyphs['0' - reading.first_character].height + 1) / 2);
+  const int16_t temp_num_w = canvas_.fontTextWidth(reading, temp_num);
+  constexpr int16_t DEG_W = 6;  // 1 px gap + 4x4 degree ring + 1 px gap
+  const int16_t temp_c_w = canvas_.fontTextWidth(reading, "C");
   const int16_t temperature_width =
-      canvas_.fontTextWidth(reading, temperature);
+      static_cast<int16_t>(temp_num_w + DEG_W + temp_c_w);
   const int16_t row1_width = static_cast<int16_t>(
       temperature_width + READING_GAP +
       canvas_.fontTextWidth(reading, humidity));
   const int16_t row1_left = static_cast<int16_t>(120 - row1_width / 2);
-  canvas_.fontText(reading, temperature, row1_left, line_y(reading, ROW1_TOP),
+  const int16_t row1_y = line_y(reading, ROW1_TOP);
+  canvas_.fontText(reading, temp_num, row1_left, row1_y, paper);
+  // Crisp 4x4 hollow degree ring aligned to the top of the digits.
+  const int16_t deg_x = static_cast<int16_t>(row1_left + temp_num_w + 1);
+  const int16_t deg_y = static_cast<int16_t>(ROW1_TOP);
+  canvas_.rect(deg_x, deg_y, 4, 4, paper);
+  canvas_.pixel(deg_x, deg_y, !paper);
+  canvas_.pixel(deg_x + 3, deg_y, !paper);
+  canvas_.pixel(deg_x, deg_y + 3, !paper);
+  canvas_.pixel(deg_x + 3, deg_y + 3, !paper);
+  canvas_.fontText(reading, "C",
+                   static_cast<int16_t>(row1_left + temp_num_w + DEG_W), row1_y,
                    paper);
   canvas_.fontText(reading, humidity,
-                   row1_left + temperature_width + READING_GAP,
-                   line_y(reading, ROW1_TOP), paper);
+                   static_cast<int16_t>(row1_left + temperature_width +
+                                        READING_GAP),
+                   row1_y, paper);
   const int16_t row1_middle = ROW1_TOP + reading_half;
   if (model.bluetooth_connected) {
     canvas_.icon(WatchIcon::Bluetooth, row1_left - ICON_GAP - 8, row1_middle,
@@ -1332,16 +1352,23 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
                  row1_middle, 16, paper);
   }
 
-  canvas_.centeredFontText(reading, altitude, 120, line_y(reading, ROW2_TOP),
+  canvas_.centeredFontText(reading, steps_text, 120, line_y(reading, ROW2_TOP),
                            paper);
   const int16_t row2_middle = ROW2_TOP + reading_half;
   const int16_t half = static_cast<int16_t>(
-      canvas_.fontTextWidth(reading, altitude) / 2 + ICON_GAP + 8);
+      canvas_.fontTextWidth(reading, steps_text) / 2 + ICON_GAP + 8);
   if (model.notification_count > 0) {
     canvas_.icon(WatchIcon::Notifications, 120 - half, row2_middle, 16,
                  paper);
   }
-  if (model.vibration_on) {
+  const bool silenced = model.phone_dnd || model.quiet_mode;
+  if (silenced) {
+    // Crescent moon: phone DND/silent or watch quiet mode is active.
+    const int16_t cx = 120 + half;
+    const int16_t cy = row2_middle;
+    canvas_.fillCircle(cx, cy, 5, paper);
+    canvas_.fillCircle(cx + 3, cy - 2, 4, !paper);
+  } else if (model.vibration_on) {
     // No vibration icon in the asset set yet: a phone with shake marks.
     const int16_t cx = 120 + half;
     const int16_t cy = row2_middle;

@@ -319,6 +319,7 @@ void WatchApplication::updateUiSensors() {
   }
 
   activity_.pollSteps();
+  model_.accelerometer_valid = diagnostics_.accelerometerReady();
   readBattery();
   updateMusicPosition();
 
