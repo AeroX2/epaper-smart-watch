@@ -1,8 +1,10 @@
-"""Package Case v32 (body with outer fuzzy skin, lid, compact USB flap, and 3-color face-down
-chapter ring) into a ready-to-slice OrcaSlicer 3MF using the Snapmaker U1 profile from case-bambu.3mf.
+"""Package the case (body with outer fuzzy skin, lid, compact USB flap, and 3-color face-down
+chapter ring) into a ready-to-slice OrcaSlicer 3MF, case.3mf, from the STEP files exported from
+case.FCStd (case.step, case-lid.step, case-usb-flap.step, case-chapter-*.step). The Snapmaker U1
+printer and filament settings are carried over from the existing case.3mf.
 
 Run with FreeCAD's Python:
-    "C:/Program Files/FreeCAD 1.1/bin/freecadcmd.exe" -c "exec(open(r'case/sculpted/build_orca_3mf.py').read())"
+    "C:/Program Files/FreeCAD 1.1/bin/freecadcmd.exe" -c "exec(open(r'case/build_orca_3mf.py').read())"
 """
 
 import os
@@ -14,10 +16,10 @@ import FreeCAD as App
 import MeshPart
 import Part
 
-HERE = r"C:\Users\James\Documents\git\epaper-smart-watch\case\sculpted"
-TEMPLATE = os.path.join(HERE, "case-bambu.3mf")
-NAME = "case-swept-v32"
-OUT_3MF = os.path.join(HERE, NAME + "-orca.3mf")
+HERE = r"C:\Users\James\Documents\git\epaper-smart-watch\case"
+TEMPLATE = os.path.join(HERE, "case.3mf")  # also the output: read first
+NAME = "case"
+OUT_3MF = os.path.join(HERE, NAME + ".3mf")
 
 
 def load_step_mesh(filename, flip_x180=False, deflection=0.015):
@@ -161,9 +163,9 @@ model_settings = f'''<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="fuzzy_skin_thickness" value="0.08"/>
     <metadata key="fuzzy_skin_point_distance" value="0.2"/>
     <part id="1" subtype="normal_part">
-      <metadata key="name" value="case-swept-v32"/>
+      <metadata key="name" value="case"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
-      <metadata key="source_file" value="case-swept-v32.step"/>
+      <metadata key="source_file" value="case.step"/>
       <metadata key="source_object_id" value="0"/>
       <metadata key="source_volume_id" value="0"/>
     </part>
@@ -173,9 +175,9 @@ model_settings = f'''<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="extruder" value="2"/>
     <metadata key="enable_support" value="0"/>
     <part id="2" subtype="normal_part">
-      <metadata key="name" value="case-swept-v32-lid"/>
+      <metadata key="name" value="case-lid"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
-      <metadata key="source_file" value="case-swept-v32-lid.step"/>
+      <metadata key="source_file" value="case-lid.step"/>
       <metadata key="source_object_id" value="0"/>
       <metadata key="source_volume_id" value="0"/>
     </part>
@@ -185,9 +187,9 @@ model_settings = f'''<?xml version="1.0" encoding="UTF-8"?>
     <metadata key="extruder" value="2"/>
     <metadata key="enable_support" value="0"/>
     <part id="3" subtype="normal_part">
-      <metadata key="name" value="case-swept-v32-usb-flap"/>
+      <metadata key="name" value="case-usb-flap"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
-      <metadata key="source_file" value="case-swept-v32-usb-flap.step"/>
+      <metadata key="source_file" value="case-usb-flap.step"/>
       <metadata key="source_object_id" value="0"/>
       <metadata key="source_volume_id" value="0"/>
     </part>
@@ -200,7 +202,7 @@ model_settings = f'''<?xml version="1.0" encoding="UTF-8"?>
       <metadata key="name" value="Chapter Ring (Black)"/>
       <metadata key="extruder" value="2"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
-      <metadata key="source_file" value="case-swept-v32-chapter-ring.step"/>
+      <metadata key="source_file" value="case-chapter-ring.step"/>
       <metadata key="source_object_id" value="0"/>
       <metadata key="source_volume_id" value="0"/>
     </part>
@@ -208,7 +210,7 @@ model_settings = f'''<?xml version="1.0" encoding="UTF-8"?>
       <metadata key="name" value="Chapter Ticks (Grey/White)"/>
       <metadata key="extruder" value="3"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
-      <metadata key="source_file" value="case-swept-v32-chapter-ticks.step"/>
+      <metadata key="source_file" value="case-chapter-ticks.step"/>
       <metadata key="source_object_id" value="0"/>
       <metadata key="source_volume_id" value="0"/>
     </part>
@@ -216,7 +218,7 @@ model_settings = f'''<?xml version="1.0" encoding="UTF-8"?>
       <metadata key="name" value="Chapter 12h Pip (Accent)"/>
       <metadata key="extruder" value="4"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
-      <metadata key="source_file" value="case-swept-v32-chapter-pip12.step"/>
+      <metadata key="source_file" value="case-chapter-pip12.step"/>
       <metadata key="source_object_id" value="0"/>
       <metadata key="source_volume_id" value="0"/>
     </part>
@@ -269,7 +271,7 @@ rels_3d = '''<?xml version="1.0" encoding="UTF-8"?>
 </Relationships>
 '''.encode("utf-8")
 
-# Copy Snapmaker U1 project settings, content types, and root rels from case-bambu.3mf
+# Copy Snapmaker U1 project settings, content types, and root rels from the template
 keep_from_template = {
     "[Content_Types].xml",
     "_rels/.rels",
@@ -277,10 +279,12 @@ keep_from_template = {
     "Metadata/filament_sequence.json",
 }
 
-with zipfile.ZipFile(TEMPLATE, "r") as ztpl, zipfile.ZipFile(OUT_3MF, "w", zipfile.ZIP_DEFLATED) as zout:
-    for item in ztpl.infolist():
-        if item.filename in keep_from_template:
-            zout.writestr(item.filename, ztpl.read(item.filename))
+with zipfile.ZipFile(TEMPLATE, "r") as ztpl:
+    template_files = {name: ztpl.read(name) for name in ztpl.namelist() if name in keep_from_template}
+
+with zipfile.ZipFile(OUT_3MF, "w", zipfile.ZIP_DEFLATED) as zout:
+    for name, data in template_files.items():
+        zout.writestr(name, data)
     zout.writestr("3D/3dmodel.model", model_3d)
     zout.writestr("3D/_rels/3dmodel.model.rels", rels_3d)
     zout.writestr("Metadata/model_settings.config", model_settings)
