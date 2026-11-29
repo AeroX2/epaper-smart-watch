@@ -36,6 +36,12 @@ FONT_SPECS = [
     ("LakeReading18", "archivo/Archivo-ExtraBold.ttf", 18),
     ("LakeDate20", "archivo/Archivo-ExtraBold.ttf", 20),
     ("LakeClock62", "archivo/Archivo-ExtraBold.ttf", 62),
+    # Mountain lake clock face, Barlow. A fourth value is tracking: extra
+    # pixels added to every advance, for spaced capitals.
+    ("LakeDay14", "barlow/Barlow-Bold.ttf", 14, 2),
+    ("LakeNext16", "barlow/Barlow-SemiBold.ttf", 16),
+    ("LakeFigure18", "barlow/BarlowCondensed-SemiBold.ttf", 18),
+    ("LakeTime80", "barlow/BarlowCondensed-Bold.ttf", 80),
 ]
 
 ICON_NAMES = [
@@ -117,7 +123,7 @@ def solid_colon_dots(image: Image.Image) -> Image.Image:
     return result
 
 
-def render_font(symbol: str, filename: str, size: int):
+def render_font(symbol: str, filename: str, size: int, tracking: int = 0):
     font = ImageFont.truetype(str(FONT_DIR / filename), size)
     ascent, descent = font.getmetrics()
     glyphs = []
@@ -138,7 +144,7 @@ def render_font(symbol: str, filename: str, size: int):
             if character == ":":
                 image = solid_colon_dots(image)
             bitmap.extend(pack_image(image))
-        advance = max(1, round(font.getlength(character)))
+        advance = max(1, round(font.getlength(character))) + tracking
         glyphs.append((offset, width, height, left, top, advance))
     return symbol, size, ascent, descent, glyphs, bitmap
 

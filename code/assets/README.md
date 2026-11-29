@@ -6,6 +6,8 @@ the STM32.
 
 - `fonts/`: Atkinson Hyperlegible Next Regular and ExtraBold, licensed under
   the SIL Open Font License 1.1 in `fonts/OFL.txt`.
+- `fonts/barlow/`: Barlow and Barlow Condensed, used by the mountain lake clock
+  face, licensed under the SIL Open Font License 1.1 in `fonts/barlow/OFL.txt`.
 - `icons/`: the small Lucide SVG subset used by the watch, with its upstream
   license in `icons/LICENSE`.
 

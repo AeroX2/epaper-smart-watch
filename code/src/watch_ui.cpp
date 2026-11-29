@@ -129,38 +129,57 @@ void formatLocalTime(char* buffer, size_t size, uint32_t local_epoch,
 namespace lake {
 // false restores the earlier clock face (WatchUi::drawClassicClock).
 constexpr bool ENABLED = true;
-constexpr int16_t BATTERY_Y = 10;
+constexpr int16_t BATTERY_Y = 5;
 constexpr int16_t BATTERY_WIDTH = 28;
 constexpr int16_t BATTERY_HEIGHT = 13;
-constexpr int16_t DATE_TOP = 29;   // row where the date's capitals start
-constexpr int16_t TIME_TOP = 48;   // row where the time's digits start
+constexpr int16_t DATE_TOP = 21;   // row where the date's capitals start
+constexpr int16_t TIME_TOP = 34;   // row where the time's digits start
+constexpr int16_t COLON_WIDTH = 17;   // space between hours and minutes
 constexpr int16_t COLON_RADIUS = 5;
-constexpr int16_t COLON_SPREAD = 10;  // digit middle to each dot's centre
-constexpr int16_t COLON_NUDGE = 0;    // rows to raise both dots
-constexpr int16_t EVENT_TOP = 99;
+constexpr int16_t COLON_SPREAD = 12;  // digit middle to each dot's centre
+constexpr int16_t EVENT_TOP = 97;  // row where the event's capitals start
 constexpr int16_t EVENT_LINE_HEIGHT = 17;  // a second line, if needed
-constexpr int16_t SKY_TOP = 110;   // first row of the dusk and dawn bands
-constexpr int16_t SHORE_Y = 164;   // waterline
-constexpr float LEFT_PEAK_X = 70;
-constexpr float LEFT_PEAK_HEIGHT = 30;
-constexpr float LEFT_PEAK_LEFT = 20;
-constexpr float LEFT_PEAK_RIGHT = 120;
-constexpr float LEFT_SHOULDER_X = 104;
-constexpr float LEFT_SHOULDER_HEIGHT = 9;
-constexpr float RIGHT_PEAK_X = 150;
-constexpr float RIGHT_PEAK_HEIGHT = 34;
-constexpr float RIGHT_PEAK_LEFT = 96;
-constexpr float RIGHT_PEAK_RIGHT = 214;
+constexpr int16_t EVENT_INSET = 16;  // narrower than the panel allows
+constexpr int16_t SKY_TOP = 124;   // first row of the dusk and dawn bands
+constexpr int16_t SHORE_Y = 178;   // waterline
 constexpr float REFLECTION = 0.6f;  // mirrored mountains, fraction as tall
+// The sun and moon ride one arc whatever the text says. Its top clears a
+// two-line event. ARC_POWER below 1 flattens the top (a quick climb, then
+// level), which keeps the disc above the peaks: with these numbers at least
+// 30% of it shows at every minute of the day.
 constexpr int16_t SUN_RADIUS = 9;
-constexpr float ARC_HEIGHT = 40;
-constexpr float ARC_LEFT = 24;
-constexpr float ARC_RIGHT = 216;
-constexpr int16_t BANK_Y = 188;    // top of the shore band
-constexpr int16_t ROW1_TOP = 194;  // temperature and humidity digits
-constexpr int16_t ROW2_TOP = 212;  // daily step count
-constexpr int16_t READING_GAP = 8;
+constexpr float ARC_HEIGHT = 35;
+constexpr float ARC_POWER = 0.45f;
+constexpr float ARC_LEFT = 26;
+constexpr float ARC_RIGHT = 214;
+constexpr int16_t BANK_Y = 195;    // top of the shore band
+constexpr int16_t ROW1_TOP = 200;  // temperature and humidity digits
+constexpr int16_t ROW2_TOP = 218;  // daily step count
+constexpr int16_t READING_GAP = 8;  // each side of the rule in row 1
 constexpr int16_t TWILIGHT_MINUTES = 30;  // each of four dusk / dawn steps
+
+// Mountains as x and rows above the waterline. At most
+// MonochromeCanvas::MAX_POLYGON_POINTS (12) points each.
+struct Height {
+  int16_t x;
+  int16_t rows;
+};
+constexpr Height BACK_PEAK[] = {
+    {8, 0},   {32, 5},  {48, 13}, {59, 21}, {67, 28}, {69, 26},
+    {73, 27}, {82, 20}, {95, 12}, {111, 4}, {132, 0},
+};
+constexpr Height BACK_SNOW[] = {
+    {55, 18}, {59, 21}, {67, 28}, {69, 26}, {73, 27},
+    {82, 20}, {86, 18}, {78, 14}, {70, 19}, {63, 14},
+};
+constexpr Height FRONT_PEAK[] = {
+    {68, 0},   {100, 7},  {122, 17}, {138, 29}, {147, 38}, {151, 35},
+    {156, 37}, {168, 28}, {186, 16}, {207, 6},  {236, 0},
+};
+constexpr Height FRONT_SNOW[] = {
+    {133, 25}, {138, 29}, {147, 38}, {151, 35}, {156, 37}, {168, 28},
+    {172, 25}, {165, 19}, {159, 26}, {152, 19}, {146, 26}, {139, 19},
+};
 
 constexpr int16_t STARS[][2] = {
     {22, 70},   {16, 100},  {14, 112},  {215, 64},  {224, 96},  {222, 112},
@@ -170,11 +189,11 @@ constexpr int16_t STARS[][2] = {
 constexpr int16_t BIG_STARS[][2] = {{26, 86}, {214, 82}, {44, 120}, {186, 124}};
 // x, rows below the waterline, length
 constexpr int16_t RIPPLES[][3] = {
-    {28, 12, 14}, {60, 20, 12}, {130, 21, 16}, {168, 18, 10}, {76, 15, 8},
+    {28, 6, 14}, {60, 12, 12}, {126, 13, 16}, {176, 10, 10}, {80, 8, 8},
 };
 // x at the shore, lean, height
 constexpr int16_t REEDS[][3] = {
-    {36, -3, 19}, {41, 1, 23}, {46, 4, 17}, {208, -2, 19}, {214, 3, 16},
+    {30, -3, 17}, {35, 1, 21}, {40, 4, 15}, {206, -2, 17}, {212, 3, 14},
 };
 }  // namespace lake
 
@@ -242,11 +261,12 @@ int16_t chord(int16_t top, int16_t height) {
 }
 
 // Word wraps text into out, starting at row start. Words break after a
-// hyphen when that part fits; the last line is cut with "...". Returns the
-// number of lines added.
+// hyphen when that part fits; the last line is cut with "...". inset makes
+// every line that much narrower than the panel allows. Returns the number
+// of lines added.
 uint8_t wrap(Layout& out, const BitmapFont& font, const char* text,
              int16_t start, int16_t line_height, uint8_t max_lines,
-             int16_t cap_extra) {
+             int16_t cap_extra, int16_t inset = 0) {
   const int16_t cap = capHeight(font);
   const int16_t dots = spanWidth(font, "...", 3);
   const char* cursor = text;
@@ -259,7 +279,8 @@ uint8_t wrap(Layout& out, const BitmapFont& font, const char* text,
       break;
     }
     const int16_t top = static_cast<int16_t>(start + used * line_height);
-    const int16_t width = chord(top, static_cast<int16_t>(cap + cap_extra));
+    const int16_t width = static_cast<int16_t>(
+        chord(top, static_cast<int16_t>(cap + cap_extra)) - inset);
     Line& line = out.lines[out.count];
     line.font = &font;
     line.top = top;
@@ -1134,9 +1155,10 @@ void WatchUi::drawClock(const WatchUiModel& model) {
 }
 
 // Mountain lake face: a still picture that changes through the day. The sun
-// crosses the sky, the sky darkens around sunset, and the face inverts at
-// night with a moon and stars. Designed and tuned in tools/face_sim (the
-// "Mountain lake" face); the numbers in namespace lake mirror its L block.
+// crosses the sky behind two volcanoes, the sky darkens around sunset, and
+// the face inverts at night with a moon and stars. Designed and tuned in
+// tools/face_sim (the "Mountain lake" face); the numbers in namespace lake
+// mirror its L block.
 void WatchUi::drawLakeClock(const WatchUiModel& model) {
   using Shade = MonochromeCanvas::Shade;
   using Point = MonochromeCanvas::PolygonPoint;
@@ -1195,15 +1217,17 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     }
   }
 
-  // Sun by day, moon at full night, both on the same arc over the peaks.
+  // Sun by day, moon at full night, both on the same arc behind the peaks.
   bool body_visible = false;
   int16_t body_x = 0;
   int16_t body_y = 0;
   const auto place_on_arc = [&](float fraction) {
     body_x = static_cast<int16_t>(
         floorf(ARC_LEFT + (ARC_RIGHT - ARC_LEFT) * fraction + 0.5f));
-    body_y = static_cast<int16_t>(floorf(
-        S - 2.0f - ARC_HEIGHT * sinf(3.14159265f * fraction) + 0.5f));
+    const float lift = powf(fmaxf(0.0f, sinf(3.14159265f * fraction)),
+                            ARC_POWER);
+    body_y = static_cast<int16_t>(
+        floorf(S - 2.0f - ARC_HEIGHT * lift + 0.5f));
     body_visible = true;
   };
   if (!night && now >= rise && now <= set) {
@@ -1217,41 +1241,37 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     canvas_.fillCircle(body_x + 4, body_y - 3, SUN_RADIUS - 1, true);
   }
 
-  // ---- hills, mountains, water
-  const Point hills[] = {{0, S},        {0, S - 8},    {40, S - 16},
-                         {80, S - 11},  {120, S - 12}, {170, S - 15},
-                         {210, S - 11}, {240, S - 13}, {240, S}};
-  canvas_.fillPolygon(hills, 9, night ? Shade::Dither75 : Shade::Dither25);
-  const Point left_peak[] = {{LEFT_PEAK_LEFT, S},
-                             {LEFT_PEAK_X, S - LEFT_PEAK_HEIGHT},
-                             {LEFT_SHOULDER_X, S - LEFT_SHOULDER_HEIGHT},
-                             {LEFT_PEAK_RIGHT, S}};
-  canvas_.fillPolygon(left_peak, 4, Shade::Dither50);
-  const Point right_peak[] = {{RIGHT_PEAK_LEFT, S},
-                              {RIGHT_PEAK_X, S - RIGHT_PEAK_HEIGHT},
-                              {RIGHT_PEAK_RIGHT, S}};
-  canvas_.fillPolygon(right_peak, 3,
-                      night ? Shade::Dither25 : Shade::Dither75);
-  const auto snow_cap = [&](float x, float top) {
-    const Point cap[] = {{x, top},          {x - 9, top + 7}, {x - 4, top + 6},
-                         {x, top + 11},     {x + 5, top + 6}, {x + 9, top + 7}};
-    canvas_.fillPolygon(cap, 6, Shade::White);
+  // ---- mountains, water
+  // Rock keeps its shade at night (moonlit snow on dark rock). Each ridge is
+  // outlined in the colour opposite the sky, so the snow reads against a
+  // white sky and the peaks against a black one.
+  Point points[MonochromeCanvas::MAX_POLYGON_POINTS];
+  const auto fill = [&](const Height* shape, uint8_t count, float scale,
+                        Shade shade) {
+    // scale 1 stands the shape on the waterline; a negative one mirrors it.
+    for (uint8_t i = 0; i < count; ++i) {
+      points[i] = {static_cast<float>(shape[i].x), S - shape[i].rows * scale};
+    }
+    canvas_.fillPolygon(points, count, shade);
   };
-  snow_cap(LEFT_PEAK_X, S - LEFT_PEAK_HEIGHT);
-  snow_cap(RIGHT_PEAK_X, S - RIGHT_PEAK_HEIGHT);
-
-  const Point left_mirror[] = {
-      {LEFT_PEAK_LEFT, S},
-      {LEFT_PEAK_X, S + LEFT_PEAK_HEIGHT * REFLECTION},
-      {LEFT_SHOULDER_X, S + LEFT_SHOULDER_HEIGHT * REFLECTION},
-      {LEFT_PEAK_RIGHT, S}};
-  canvas_.fillPolygon(left_mirror, 4,
-                      night ? Shade::Rows3Inverse : Shade::Rows3);
-  const Point right_mirror[] = {
-      {RIGHT_PEAK_LEFT, S},
-      {RIGHT_PEAK_X, S + RIGHT_PEAK_HEIGHT * REFLECTION},
-      {RIGHT_PEAK_RIGHT, S}};
-  canvas_.fillPolygon(right_mirror, 3, Shade::Rows2);
+  const auto peak = [&](const Height* rock, uint8_t rock_count,
+                        const Height* snow, uint8_t snow_count, Shade shade) {
+    fill(rock, rock_count, 1.0f, shade);
+    fill(snow, snow_count, 1.0f, Shade::White);
+    for (uint8_t i = 0; i + 1 < rock_count; ++i) {
+      canvas_.line(rock[i].x, SHORE_Y - rock[i].rows, rock[i + 1].x,
+                   SHORE_Y - rock[i + 1].rows, ink);
+    }
+  };
+  constexpr uint8_t BACK_COUNT = sizeof(BACK_PEAK) / sizeof(BACK_PEAK[0]);
+  constexpr uint8_t FRONT_COUNT = sizeof(FRONT_PEAK) / sizeof(FRONT_PEAK[0]);
+  peak(BACK_PEAK, BACK_COUNT, BACK_SNOW,
+       sizeof(BACK_SNOW) / sizeof(BACK_SNOW[0]), Shade::Dither50);
+  peak(FRONT_PEAK, FRONT_COUNT, FRONT_SNOW,
+       sizeof(FRONT_SNOW) / sizeof(FRONT_SNOW[0]), Shade::Black);
+  fill(BACK_PEAK, BACK_COUNT, -REFLECTION,
+       night ? Shade::Rows3Inverse : Shade::Rows3);
+  fill(FRONT_PEAK, FRONT_COUNT, -REFLECTION, Shade::Rows2);
   canvas_.line(0, SHORE_Y, 239, SHORE_Y, ink);
   for (const auto& ripple : RIPPLES) {
     canvas_.line(ripple[0], SHORE_Y + ripple[1], ripple[0] + ripple[2],
@@ -1278,22 +1298,22 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     canvas_.fillRect(reed[0] + reed[1] - 1, BANK_Y - reed[2] - 8, 3, 9, ink);
   }
 
-  // ---- readings and status symbols on the shore
+  // ---- readings on the shore
   // Text is placed by the row where its digits start.
   const auto line_y = [](const BitmapFont& font, int16_t top) {
     return static_cast<int16_t>(
         top - (font.ascent +
                font.glyphs['0' - font.first_character].y_offset));
   };
-  char temp_num[8];
+  char temperature[8];
   char humidity[8];
   char steps_text[12];
   if (model.environment_valid) {
-    snprintf(temp_num, sizeof(temp_num), "%d",
+    snprintf(temperature, sizeof(temperature), "%d",
              model.temperature_tenths_c / 10);
     snprintf(humidity, sizeof(humidity), "%u%%", model.humidity_percent);
   } else {
-    snprintf(temp_num, sizeof(temp_num), "--");
+    snprintf(temperature, sizeof(temperature), "--");
     snprintf(humidity, sizeof(humidity), "--%%");
   }
   if (model.accelerometer_valid) {
@@ -1308,13 +1328,14 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   } else {
     snprintf(steps_text, sizeof(steps_text), "--");
   }
-  const BitmapFont& reading = WatchAssets::LakeReading18;
+  const BitmapFont& figure = WatchAssets::LakeFigure18;
   const int16_t digit_height =
-      reading.glyphs['0' - reading.first_character].height;
+      figure.glyphs['0' - figure.first_character].height;
   // Small drawn symbols in front of each reading, as tall as the digits.
   const Shade paper_shade = paper ? Shade::Black : Shade::White;
   constexpr int16_t SYMBOL_W = 9;
-  constexpr int16_t SYMBOL_GAP = 3;
+  constexpr int16_t SYMBOL_GAP = 4;
+  constexpr int16_t DEG_W = 6;  // 1 px gap + 4x4 degree ring + 1 px gap
   const auto thermometer = [&](int16_t left, int16_t top) {
     const int16_t cx = static_cast<int16_t>(left + SYMBOL_W / 2);
     canvas_.rect(cx - 2, top, 5, digit_height - 4, paper);
@@ -1345,47 +1366,44 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
           static_cast<int16_t>(top + digit_height - 13));
   };
 
-  const int16_t temp_num_w = canvas_.fontTextWidth(reading, temp_num);
-  constexpr int16_t DEG_W = 6;  // 1 px gap + 4x4 degree ring + 1 px gap
-  const int16_t temp_c_w = canvas_.fontTextWidth(reading, "C");
+  // Row 1: temperature, a thin rule, humidity.
   const int16_t temperature_width = static_cast<int16_t>(
-      SYMBOL_W + SYMBOL_GAP + temp_num_w + DEG_W + temp_c_w);
-  const int16_t row1_width = static_cast<int16_t>(
-      temperature_width + READING_GAP + SYMBOL_W + SYMBOL_GAP +
-      canvas_.fontTextWidth(reading, humidity));
-  const int16_t row1_left = static_cast<int16_t>(120 - row1_width / 2);
-  const int16_t row1_y = line_y(reading, ROW1_TOP);
-  thermometer(row1_left, ROW1_TOP);
-  const int16_t temp_left =
-      static_cast<int16_t>(row1_left + SYMBOL_W + SYMBOL_GAP);
-  canvas_.fontText(reading, temp_num, temp_left, row1_y, paper);
+      SYMBOL_W + SYMBOL_GAP + canvas_.fontTextWidth(figure, temperature) +
+      DEG_W);
+  const int16_t humidity_width = static_cast<int16_t>(
+      SYMBOL_W + SYMBOL_GAP + canvas_.fontTextWidth(figure, humidity));
+  int16_t x = static_cast<int16_t>(
+      120 - (temperature_width + READING_GAP * 2 + 1 + humidity_width) / 2);
+  const int16_t row1_y = line_y(figure, ROW1_TOP);
+  thermometer(x, ROW1_TOP);
+  canvas_.fontText(figure, temperature,
+                   static_cast<int16_t>(x + SYMBOL_W + SYMBOL_GAP), row1_y,
+                   paper);
   // Crisp 4x4 hollow degree ring aligned to the top of the digits.
-  const int16_t deg_x = static_cast<int16_t>(temp_left + temp_num_w + 1);
-  const int16_t deg_y = static_cast<int16_t>(ROW1_TOP);
-  canvas_.rect(deg_x, deg_y, 4, 4, paper);
-  canvas_.pixel(deg_x, deg_y, !paper);
-  canvas_.pixel(deg_x + 3, deg_y, !paper);
-  canvas_.pixel(deg_x, deg_y + 3, !paper);
-  canvas_.pixel(deg_x + 3, deg_y + 3, !paper);
-  canvas_.fontText(reading, "C",
-                   static_cast<int16_t>(temp_left + temp_num_w + DEG_W),
-                   row1_y, paper);
-  const int16_t humidity_left =
-      static_cast<int16_t>(row1_left + temperature_width + READING_GAP);
-  droplet(humidity_left, ROW1_TOP);
-  canvas_.fontText(reading, humidity,
-                   static_cast<int16_t>(humidity_left + SYMBOL_W + SYMBOL_GAP),
-                   row1_y, paper);
+  const int16_t deg_x = static_cast<int16_t>(x + temperature_width - DEG_W + 1);
+  canvas_.rect(deg_x, ROW1_TOP, 4, 4, paper);
+  canvas_.pixel(deg_x, ROW1_TOP, !paper);
+  canvas_.pixel(deg_x + 3, ROW1_TOP, !paper);
+  canvas_.pixel(deg_x, ROW1_TOP + 3, !paper);
+  canvas_.pixel(deg_x + 3, ROW1_TOP + 3, !paper);
+  x = static_cast<int16_t>(x + temperature_width + READING_GAP);
+  canvas_.line(x, ROW1_TOP - 1, x, ROW1_TOP + digit_height, paper);
+  x = static_cast<int16_t>(x + 1 + READING_GAP);
+  droplet(x, ROW1_TOP);
+  canvas_.fontText(figure, humidity,
+                   static_cast<int16_t>(x + SYMBOL_W + SYMBOL_GAP), row1_y,
+                   paper);
 
-  const int16_t row2_width = static_cast<int16_t>(
-      SYMBOL_W + SYMBOL_GAP + canvas_.fontTextWidth(reading, steps_text));
-  const int16_t row2_left = static_cast<int16_t>(120 - row2_width / 2);
-  footprints(row2_left, ROW2_TOP);
-  canvas_.fontText(reading, steps_text,
-                   static_cast<int16_t>(row2_left + SYMBOL_W + SYMBOL_GAP),
-                   line_y(reading, ROW2_TOP), paper);
+  // Row 2: steps, short and centred so it stays well clear of the rim.
+  const int16_t steps_width = static_cast<int16_t>(
+      SYMBOL_W + SYMBOL_GAP + canvas_.fontTextWidth(figure, steps_text));
+  x = static_cast<int16_t>(120 - steps_width / 2);
+  footprints(x, ROW2_TOP);
+  canvas_.fontText(figure, steps_text,
+                   static_cast<int16_t>(x + SYMBOL_W + SYMBOL_GAP),
+                   line_y(figure, ROW2_TOP), paper);
 
-  // ---- battery, date, time, next event
+  // ---- battery, date, time
   const int16_t bx = 120 - BATTERY_WIDTH / 2;
   const int16_t by = BATTERY_Y;
   canvas_.rect(bx, by, BATTERY_WIDTH, BATTERY_HEIGHT, ink);
@@ -1411,17 +1429,15 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   }
   if (model.charging) {
     // A lightning bolt just right of the battery's tip.
-    using Point = MonochromeCanvas::PolygonPoint;
-    const float x = static_cast<float>(bx + BATTERY_WIDTH + 5);
-    const float y = static_cast<float>(by - 1);
+    const float lx = static_cast<float>(bx + BATTERY_WIDTH + 5);
+    const float ly = static_cast<float>(by - 1);
     const Point bolt[] = {
-        {x + 6.0f, y},         {x, y + 8.5f},         {x + 4.5f, y + 8.5f},
-        {x + 2.5f, y + 15.0f}, {x + 10.0f, y + 6.0f}, {x + 5.5f, y + 6.0f},
-        {x + 8.5f, y},
+        {lx + 6.0f, ly},         {lx, ly + 8.5f},
+        {lx + 4.5f, ly + 8.5f},  {lx + 2.5f, ly + 15.0f},
+        {lx + 10.0f, ly + 6.0f}, {lx + 5.5f, ly + 6.0f},
+        {lx + 8.5f, ly},
     };
-    canvas_.fillPolygon(bolt, 7,
-                        ink ? MonochromeCanvas::Shade::Black
-                            : MonochromeCanvas::Shade::White);
+    canvas_.fillPolygon(bolt, 7, ink ? Shade::Black : Shade::White);
   }
 
   char buffer[48];
@@ -1429,33 +1445,33 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
            model.day,
            MONTHS[(model.month >= 1 && model.month <= 12) ? model.month - 1
                                                           : 0]);
-  canvas_.centeredFontText(WatchAssets::LakeDate20, buffer, 120,
-                           line_y(WatchAssets::LakeDate20, DATE_TOP), ink);
+  const BitmapFont& date = WatchAssets::LakeDay14;
+  canvas_.centeredFontText(date, buffer, 120,
+                           DATE_TOP - peek::capOffset(date), ink);
 
   // The colon is two round dots centred on the middle of the digits, not
-  // the font's glyph (square dots, and low on the baseline).
-  const BitmapFont& clock = WatchAssets::LakeClock62;
+  // the font's glyph.
+  const BitmapFont& clock = WatchAssets::LakeTime80;
   char hours[4];
   char minutes[4];
   snprintf(hours, sizeof(hours), "%02u", model.hour % 24);
   snprintf(minutes, sizeof(minutes), "%02u", model.minute % 60);
   const int16_t hours_width = canvas_.fontTextWidth(clock, hours);
-  const int16_t colon_width = canvas_.fontTextWidth(clock, ":");
   const int16_t time_left = static_cast<int16_t>(
-      120 - (hours_width + colon_width +
+      120 - (hours_width + COLON_WIDTH +
              canvas_.fontTextWidth(clock, minutes)) /
                 2);
   canvas_.fontText(clock, hours, time_left, line_y(clock, TIME_TOP), ink);
-  canvas_.fontText(clock, minutes, time_left + hours_width + colon_width,
+  canvas_.fontText(clock, minutes, time_left + hours_width + COLON_WIDTH,
                    line_y(clock, TIME_TOP), ink);
-  const int16_t colon_x = time_left + hours_width + colon_width / 2;
+  const int16_t colon_x = time_left + hours_width + COLON_WIDTH / 2;
   const int16_t colon_middle = static_cast<int16_t>(
-      TIME_TOP + clock.glyphs['0' - clock.first_character].height / 2 -
-      COLON_NUDGE);
+      TIME_TOP + clock.glyphs['0' - clock.first_character].height / 2);
   canvas_.fillCircle(colon_x, colon_middle - COLON_SPREAD, COLON_RADIUS, ink);
   canvas_.fillCircle(colon_x, colon_middle + COLON_SPREAD, COLON_RADIUS, ink);
 
-  // What is coming up next (calendar or phone alarm), in 24-hour time.
+  // ---- what is coming up next (calendar or phone alarm), in 24-hour time
+  // "14:00   Title": the three spaces leave room for a small square bullet.
   if (model.time_valid) {
     const uint32_t local = model.local_epoch;
     const uint32_t event =
@@ -1469,31 +1485,40 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     buffer[0] = '\0';
     if (event != 0 && event >= local && event - local <= 86400UL) {
       const LocalTime when = localTime(event);
-      snprintf(buffer, sizeof(buffer), "%02u:%02u %s", when.hour, when.minute,
-               model.event_title);
+      snprintf(buffer, sizeof(buffer), "%02u:%02u   %s", when.hour,
+               when.minute, model.event_title);
     } else if (alarm != 0 && alarm >= local && alarm - local <= 86400UL) {
       const LocalTime when = localTime(alarm);
-      snprintf(buffer, sizeof(buffer), "%02u:%02u Alarm", when.hour,
+      snprintf(buffer, sizeof(buffer), "%02u:%02u   Alarm", when.hour,
                when.minute);
     }
     if (buffer[0] != '\0') {
       // Up to two lines; a long title is cut with "..." on the second.
-      static peek::Layout event;
-      event.count = 0;
-      const BitmapFont& font = WatchAssets::LakeEvent16;
-      peek::wrap(event, font, buffer, EVENT_TOP, EVENT_LINE_HEIGHT, 2, 3);
-      for (uint8_t i = 0; i < event.count; ++i) {
-        // A strip of background behind the text keeps it readable where the
-        // second line reaches the sky, the sun and the dusk dithering.
-        const int16_t width = canvas_.fontTextWidth(font, event.lines[i].text);
-        canvas_.fillRect(static_cast<int16_t>(120 - width / 2 - 3),
-                         static_cast<int16_t>(event.lines[i].top - 2),
+      static peek::Layout layout;
+      layout.count = 0;
+      const BitmapFont& font = WatchAssets::LakeNext16;
+      const int16_t cap = peek::capHeight(font);
+      peek::wrap(layout, font, buffer, EVENT_TOP, EVENT_LINE_HEIGHT, 2, 3,
+                 EVENT_INSET);
+      for (uint8_t i = 0; i < layout.count; ++i) {
+        const peek::Line& line = layout.lines[i];
+        const int16_t width = canvas_.fontTextWidth(font, line.text);
+        const int16_t left = static_cast<int16_t>(120 - width / 2);
+        // A strip of background keeps the text clear of the dusk bands.
+        canvas_.fillRect(static_cast<int16_t>(left - 3),
+                         static_cast<int16_t>(line.top - 2),
                          static_cast<int16_t>(width + 6),
-                         static_cast<int16_t>(peek::capHeight(font) + 7),
-                         !ink);
-        canvas_.centeredFontText(font, event.lines[i].text, 120,
-                                 event.lines[i].top - peek::capOffset(font),
-                                 ink);
+                         static_cast<int16_t>(cap + 6), !ink);
+        canvas_.fontText(font, line.text, left,
+                         line.top - peek::capOffset(font), ink);
+        if (i == 0) {
+          const int16_t bullet = static_cast<int16_t>(
+              left + peek::spanWidth(font, line.text, 5) +
+              peek::spanWidth(font, "   ", 3) / 2 - 1);
+          canvas_.fillRect(bullet,
+                           static_cast<int16_t>(line.top + cap / 2 - 1), 3, 3,
+                           ink);
+        }
       }
     }
   }

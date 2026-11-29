@@ -159,8 +159,7 @@ F  = fonts: F.Ui16 (regular 16), F.Bold22, F.Bold36, F.Clock64 (extra bold).
 Icon = Notifications, Timer, Alarms, Music, Weather, Sensors, Activity,
        Settings, Bluetooth, Battery.
 m  = the watch state, with the field names of WatchUiModel (include/watch_ui.h).
-     m.sunrise_minutes and m.sunset_minutes (minutes after midnight) are
-     simulator only: the firmware model has no sunrise or sunset yet.
+     m.sunrise_minutes and m.sunset_minutes are minutes after midnight.
 </pre>
     </details>
   </section>
@@ -490,43 +489,48 @@ c.centeredFittedFontText(F.Bold22, String(m.steps), 162, 169, 72);
 c.centeredFontText(F.Ui16, "STEPS", 162, 197);
 `;
 
-// ---- the mountain lake face (simulator only for now) -------------------
+// ---- the mountain lake face (WatchUi::drawLakeClock) -------------------
 const LAKE_CODE = `// Mountain lake face. A still picture that changes through the day: the sun
-// crosses the sky, the sky darkens around sunset, and the face inverts at
-// night with a moon and stars. The firmware copy is WatchUi::drawLakeClock
-// (code/src/watch_ui.cpp); its numbers are in namespace lake there.
+// crosses the sky behind two volcanoes, the sky darkens around sunset, and
+// the face inverts at night with a moon and stars. The firmware copy is
+// WatchUi::drawLakeClock (code/src/watch_ui.cpp); its numbers are in
+// namespace lake there, under the same names in capitals.
 //
 // Tune the numbers in L. y values are rows from the top (0..239).
 const L = {
-  // "archivo" is what the watch draws this face with. At the sizes below it
-  // uses the watch's own Archivo bitmaps; change a size and that text becomes
-  // a TTF preview until the size is added to generate_ui_assets.py.
-  // "firmware" uses the older Atkinson bitmaps (Bold22, Clock64, Ui16) and
-  // ignores dateSize, timeSize and eventSize.
-  typeface: "archivo",
-  dateSize: 20, timeSize: 62, eventSize: 16,
-  batteryY: 10, batteryW: 28, batteryH: 13,
-  dateTop: 29,      // row where the capitals of the date start
-  timeTop: 48,      // row where the digits of the time start
+  batteryY: 5, batteryW: 28, batteryH: 13,
+  dateTop: 21,      // row where the capitals of the date start
+  timeTop: 34,      // row where the digits of the time start
+  colonWidth: 17,   // space between hours and minutes
   colonRadius: 5,   // the colon is two round dots of this radius
-  colonSpread: 10,  // rows from the middle of the digits to each dot's centre
-  colonNudge: 0,    // rows to raise (+) or lower (-) both dots
-  eventTop: 99, eventMaxWidth: 190,   // row where the event's capitals start
-  skyTop: 110,      // first row of the dusk and dawn bands
-  shoreY: 164,      // waterline; the mountains and hills stand on it
-  leftPeak:  { x: 70,  height: 30, left: 20, right: 120,
-               shoulderX: 104, shoulderHeight: 9 },
-  rightPeak: { x: 150, height: 34, left: 96, right: 214 },
+  colonSpread: 12,  // rows from the middle of the digits to each dot's centre
+  eventTop: 97,     // row where the capitals of the next event start
+  eventLineHeight: 17,   // a second line, if the title needs it
+  eventInset: 16,   // the event is this much narrower than the panel allows
+  skyTop: 124,      // first row of the dusk and dawn bands
+  shoreY: 178,      // waterline; the mountains stand on it
   reflection: 0.6,  // mirrored mountains are this fraction as tall
-  sunRadius: 9, arcHeight: 40, arcLeft: 24, arcRight: 216,
-  bankY: 188,       // top of the shore band the readings sit on
-  readingSize: 18,  // px. Not a firmware font in either typeface yet
-  row1Top: 194,     // row where the temperature and humidity digits start
-  row2Top: 212,     // row where the altitude digits start
-  readingGap: 10,   // between temperature and humidity
-  iconGap: 6,       // between a reading and the symbol beside it
+  // The sun and moon ride one arc whatever the text says. Its top clears a
+  // two-line event. arcPower below 1 flattens the top (a quick climb, then
+  // level), which keeps the disc above the peaks: with these numbers at
+  // least 30% of it shows at every minute of the day.
+  sunRadius: 9, arcHeight: 35, arcLeft: 26, arcRight: 214, arcPower: 0.45,
+  bankY: 195,       // top of the shore band the readings sit on
+  row1Top: 200,     // row where the temperature and humidity digits start
+  row2Top: 218,     // row where the step count's digits start
+  readingGap: 8,    // each side of the rule between temperature and humidity
   twilightMinutes: 30,   // length of each of the four dusk / dawn steps
 };
+// Mountains as [x, rows above the waterline]. At most 12 points a polygon
+// (MonochromeCanvas::MAX_POLYGON_POINTS).
+const BACK_PEAK = [[8, 0], [32, 5], [48, 13], [59, 21], [67, 28], [69, 26], [73, 27],
+                   [82, 20], [95, 12], [111, 4], [132, 0]];
+const BACK_SNOW = [[55, 18], [59, 21], [67, 28], [69, 26], [73, 27], [82, 20], [86, 18],
+                   [78, 14], [70, 19], [63, 14]];
+const FRONT_PEAK = [[68, 0], [100, 7], [122, 17], [138, 29], [147, 38], [151, 35],
+                    [156, 37], [168, 28], [186, 16], [207, 6], [236, 0]];
+const FRONT_SNOW = [[133, 25], [138, 29], [147, 38], [151, 35], [156, 37], [168, 28],
+                    [172, 25], [165, 19], [159, 26], [152, 19], [146, 26], [139, 19]];
 
 const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -534,65 +538,13 @@ const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
 const two = n => String(n).padStart(2, "0");
 
 // ---- text ---------------------------------------------------------------
-// Every text is placed by the row where its capitals and digits start, so
-// the layout numbers mean the same thing in either typeface.
-const firmware = L.typeface === "firmware";
-// bitmap = the firmware font for typeface "firmware"; lake = the Archivo
-// bitmap the watch draws this face with. Archivo text uses that bitmap when
-// its size matches, so the simulator shows exactly what the watch draws;
-// at any other size it falls back to a TTF preview.
-const KIND = {
-  date:    { bitmap: F.Bold22,  lake: F.LakeDate20,    px: L.dateSize,    bold: true },
-  time:    { bitmap: F.Clock64, lake: F.LakeClock62,   px: L.timeSize,    bold: true },
-  event:   { bitmap: F.Ui16,    lake: F.LakeEvent16,   px: L.eventSize,   bold: false },
-  reading: { bitmap: null,      lake: F.LakeReading18, px: L.readingSize, bold: true },
-};
-const ttf = kind => ({ bold: kind.bold, font: firmware ? "atkinson" : L.typeface });
-const bitmapOf = kind => firmware ? kind.bitmap
-    : (L.typeface === "archivo" && kind.lake && kind.lake.size === kind.px ? kind.lake : null);
-const usesBitmap = kind => !!bitmapOf(kind);
-const digitRows = kind => {
-  if (usesBitmap(kind)) return glyphOf(bitmapOf(kind), "0")[2];
-  const box = c.ttfBounds("0", kind.px, ttf(kind));
-  return box.bottom - box.top;
-};
+// Every text is placed by the row where its digits or capitals start.
 const glyphOf = (font, ch) => font.glyphs[ch.charCodeAt(0) - font.first];
-function textWidth(text, kind) {
-  return usesBitmap(kind) ? c.fontTextWidth(bitmapOf(kind), text)
-                          : c.ttfWidth(text, kind.px, ttf(kind));
-}
-function drawText(text, x, top, kind, black) {
-  if (usesBitmap(kind)) {
-    const font = bitmapOf(kind);
-    c.fontText(font, text, x, top - (font.ascent + glyphOf(font, "0")[4]), black);
-  } else {
-    const options = ttf(kind);
-    c.ttfText(text, x, top - c.ttfBounds("0", kind.px, options).top, kind.px,
-              { ...options, black });
-  }
-}
-function drawCentered(text, top, kind, black) {
-  drawText(text, 120 - Math.trunc(textWidth(text, kind) / 2), top, kind, black);
-}
-// How many rows the middle of "ch" sits below the middle of the digits.
-function belowDigitMiddle(ch, kind) {
-  if (usesBitmap(kind)) {
-    const g = glyphOf(bitmapOf(kind), ch), d = glyphOf(bitmapOf(kind), "0");
-    return Math.round((g[4] + g[2] / 2) - (d[4] + d[2] / 2));
-  }
-  const g = c.ttfBounds(ch, kind.px, ttf(kind)), d = c.ttfBounds("0", kind.px, ttf(kind));
-  return Math.round((g.top + g.bottom) / 2 - (d.top + d.bottom) / 2);
-}
-// Cut with "..." when the text is wider than maxWidth.
-function fitted(text, kind, maxWidth) {
-  if (textWidth(text, kind) <= maxWidth) return text;
-  let kept = "";
-  for (const ch of text) {
-    if (textWidth(kept + ch + "...", kind) > maxWidth) break;
-    kept += ch;
-  }
-  return kept.trimEnd() + "...";
-}
+const digitRows = font => glyphOf(font, "0")[2];
+const capRows = font => glyphOf(font, "H")[2];
+const digitY = (font, top) => top - (font.ascent + glyphOf(font, "0")[4]);
+const capY = (font, top) => top - (font.ascent + glyphOf(font, "H")[4]);
+const TIME = F.LakeTime80, DATE = F.LakeDay14, EVENT = F.LakeNext16, FIGURE = F.LakeFigure18;
 
 // ---- time of day -------------------------------------------------------
 // step: 0 day, 1-2 light dusk/dawn, 3-4 dark dusk/dawn, 5 night.
@@ -627,7 +579,7 @@ if (night) {
   }
 }
 if (BANDS[step]) {
-  const bandHeight = Math.ceil((S - L.skyTop) / 3);
+  const bandHeight = Math.trunc((S - L.skyTop + 2) / 3);
   BANDS[step].forEach((shade, i) => {
     if (shade !== (night ? 100 : 0)) {
       c.shadeRect(0, L.skyTop + i * bandHeight, 240, bandHeight, shade);
@@ -635,10 +587,10 @@ if (BANDS[step]) {
   });
 }
 
-// Sun by day, moon at full night, both on the same arc over the peaks.
+// Sun by day, moon at full night, both on the same arc behind the peaks.
 function onArc(fraction) {
-  return [Math.round(L.arcLeft + (L.arcRight - L.arcLeft) * fraction),
-          Math.round(S - 2 - L.arcHeight * Math.sin(Math.PI * fraction))];
+  return [Math.floor(L.arcLeft + (L.arcRight - L.arcLeft) * fraction + 0.5),
+          Math.floor(S - 2 - L.arcHeight * Math.pow(Math.max(0, Math.sin(Math.PI * fraction)), L.arcPower) + 0.5)];
 }
 let body = null;
 if (!night && now >= rise && now <= set) {
@@ -652,27 +604,26 @@ if (!night && now >= rise && now <= set) {
   c.fillCircle(body[0] + 4, body[1] - 3, L.sunRadius - 1, true);
 }
 
-// ---- hills, mountains, water --------------------------------------------
-c.fillPoly([[0, S], [0, S - 8], [40, S - 16], [80, S - 11], [120, S - 12],
-            [170, S - 15], [210, S - 11], [240, S - 13], [240, S]], night ? 75 : 25);
-const lp = L.leftPeak, rp = L.rightPeak, k = L.reflection;
-c.fillPoly([[lp.left, S], [lp.x, S - lp.height],
-            [lp.shoulderX, S - lp.shoulderHeight], [lp.right, S]], 50);
-c.fillPoly([[rp.left, S], [rp.x, S - rp.height], [rp.right, S]], night ? 25 : 75);
-function snowCap(x, top) {
-  c.fillPoly([[x, top], [x - 9, top + 7], [x - 4, top + 6], [x, top + 11],
-              [x + 5, top + 6], [x + 9, top + 7]], 0);
+// ---- mountains, water ----------------------------------------------------
+// Rock keeps its shade at night (moonlit snow on dark rock). Each ridge is
+// outlined in the colour opposite the sky, so the snow reads against a
+// white sky and the peaks against a black one.
+const up = pts => pts.map(([x, h]) => [x, S - h]);
+const down = pts => pts.map(([x, h]) => [x, S + h * L.reflection]);
+function peak(rock, snow, shade) {
+  c.fillPoly(up(rock), shade);
+  c.fillPoly(up(snow), 0);
+  for (let i = 0; i + 1 < rock.length; i++) {
+    c.line(rock[i][0], S - rock[i][1], rock[i + 1][0], S - rock[i + 1][1], ink);
+  }
 }
-snowCap(lp.x, S - lp.height);
-snowCap(rp.x, S - rp.height);
-
-c.fillPoly([[lp.left, S], [lp.x, S + lp.height * k],
-            [lp.shoulderX, S + lp.shoulderHeight * k], [lp.right, S]],
-           night ? "h3i" : "h3");
-c.fillPoly([[rp.left, S], [rp.x, S + rp.height * k], [rp.right, S]], "h2");
+peak(BACK_PEAK, BACK_SNOW, 50);
+peak(FRONT_PEAK, FRONT_SNOW, 100);
+c.fillPoly(down(BACK_PEAK), night ? "h3i" : "h3");
+c.fillPoly(down(FRONT_PEAK), "h2");
 c.line(0, S, 239, S, ink);
-for (const [x, dy, w] of [[28, 12, 14], [60, 20, 12], [130, 21, 16],
-                          [168, 18, 10], [76, 15, 8]]) {
+for (const [x, dy, w] of [[28, 6, 14], [60, 12, 12], [126, 13, 16], [176, 10, 10],
+                          [80, 8, 8]]) {
   c.line(x, S + dy, x + w, S + dy, ink);
 }
 if (body && body[1] < S - 12) {       // sun or moon glitter on the water
@@ -684,101 +635,170 @@ if (body && body[1] < S - 12) {       // sun or moon glitter on the water
 // ---- shore, reeds --------------------------------------------------------
 c.fillPoly([[0, B + 4], [50, B - 2], [90, B + 2], [130, B], [170, B - 2],
             [205, B + 3], [240, B - 1], [240, 240], [0, 240]], night ? 0 : 100);
-for (const [x, lean, height] of [[36, -3, 19], [41, 1, 23], [46, 4, 17],
-                                 [208, -2, 19], [214, 3, 16]]) {
+for (const [x, lean, height] of [[30, -3, 17], [35, 1, 21], [40, 4, 15],
+                                 [206, -2, 17], [212, 3, 14]]) {
   c.line(x, B + 2, x + lean, B - height, ink);
   c.fillRect(x + lean - 1, B - height - 8, 3, 9, ink);
 }
 
-// ---- readings and status symbols on the shore ----------------------------
+// ---- readings on the shore -------------------------------------------------
 const paper = night;          // drawn in the opposite colour to the shore
 const ok = m.environment_valid;
-const temperature = (ok ? Math.trunc(m.temperature_tenths_c / 10) : "--") + "C";
+const temperature = ok ? String(Math.trunc(m.temperature_tenths_c / 10)) : "--";
 const humidity = (ok ? m.humidity_percent : "--") + "%";
-// Altitude needs the day's sea-level pressure, which comes with the phone's
-// weather. Without it the figure can be 100 m out, so show "--m".
-const seaLevelKnown = ok && m.phone_weather_valid && m.sea_level_pressure_tenths_hpa !== 0;
-const altitude = (seaLevelKnown ? Math.round(44330 *
-    (1 - Math.pow(m.pressure_pa / (m.sea_level_pressure_tenths_hpa * 10), 0.1903))) : "--") + "m";
-
-function vibrationIcon(cx, cy, black) {
-  c.rect(cx - 3, cy - 6, 7, 12, black);
-  c.line(cx - 6, cy - 3, cx - 6, cy + 3, black);
-  c.line(cx + 6, cy - 3, cx + 6, cy + 3, black);
-  c.line(cx - 8, cy - 1, cx - 8, cy + 1, black);
-  c.line(cx + 8, cy - 1, cx + 8, cy + 1, black);
+const steps = m.accelerometer_valid === false ? "--"
+    : m.steps >= 1000 ? Math.floor(m.steps / 1000) + "," + String(m.steps % 1000).padStart(3, "0")
+    : String(m.steps);
+const dh = digitRows(FIGURE);
+const SYMBOL_W = 9, SYMBOL_GAP = 4, DEG_W = 6;
+function thermometer(left, top) {
+  const cx = left + 4;
+  c.rect(cx - 2, top, 5, dh - 4, paper);
+  c.pixel(cx - 2, top, !paper); c.pixel(cx + 2, top, !paper);
+  c.fillCircle(cx, top + dh - 4, 3, paper);
+  c.line(cx, top + 3, cx, top + dh - 4, paper);
 }
-
-// The firmware has no bold font between 16 and 22 px, so the readings are
-// always drawn from a TTF at L.readingSize. Once a size is settled, add it
-// to code/tools/generate_ui_assets.py.
-const R = KIND.reading;
-const readingHalf = Math.trunc((digitRows(R) + 1) / 2);
-const wT = textWidth(temperature, R), wH = textWidth(humidity, R);
-const row1Width = wT + L.readingGap + wH;
-const row1Left = 120 - Math.trunc(row1Width / 2);
-drawText(temperature, row1Left, L.row1Top, R, paper);
-drawText(humidity, row1Left + wT + L.readingGap, L.row1Top, R, paper);
-const row1Middle = L.row1Top + readingHalf;           // centre of the digits
-if (m.bluetooth_connected) {
-  c.icon(Icon.Bluetooth, row1Left - L.iconGap - 8, row1Middle, 16, paper);
+function droplet(left, top) {
+  const cx = left + 4.5;
+  c.fillPoly([[cx, top], [cx - 4.5, top + dh - 5], [cx + 4.5, top + dh - 5]], paper ? 100 : 0);
+  c.fillCircle(Math.trunc(cx), top + dh - 5, 4, paper);
 }
-if (m.weekday_alarm_on || m.weekend_alarm_on || m.next_alarm_utc !== 0) {
-  c.icon(Icon.Alarms, row1Left + row1Width + L.iconGap + 8, row1Middle, 16, paper);
+function footprints(left, top) {
+  const print = (x, y) => {
+    c.fillRect(x, y + 1, 3, 5, paper); c.line(x + 1, y, x + 1, y + 6, paper);
+    c.fillRect(x, y + 8, 3, 3, paper);
+  };
+  print(left, top + dh - 11); print(left + 5, top + dh - 13);
 }
+const wTemp = SYMBOL_W + SYMBOL_GAP + c.fontTextWidth(FIGURE, temperature) + DEG_W;
+const wHum = SYMBOL_W + SYMBOL_GAP + c.fontTextWidth(FIGURE, humidity);
+let x = 120 - Math.trunc((wTemp + L.readingGap * 2 + 1 + wHum) / 2);
+thermometer(x, L.row1Top);
+c.fontText(FIGURE, temperature, x + SYMBOL_W + SYMBOL_GAP, digitY(FIGURE, L.row1Top), paper);
+const degX = x + wTemp - DEG_W + 1;     // a crisp 4 x 4 degree ring
+c.rect(degX, L.row1Top, 4, 4, paper);
+for (const [a, b] of [[0, 0], [3, 0], [0, 3], [3, 3]]) c.pixel(degX + a, L.row1Top + b, !paper);
+x += wTemp + L.readingGap;
+c.line(x, L.row1Top - 1, x, L.row1Top + dh, paper);
+x += 1 + L.readingGap;
+droplet(x, L.row1Top);
+c.fontText(FIGURE, humidity, x + SYMBOL_W + SYMBOL_GAP, digitY(FIGURE, L.row1Top), paper);
+const wSteps = SYMBOL_W + SYMBOL_GAP + c.fontTextWidth(FIGURE, steps);
+x = 120 - Math.trunc(wSteps / 2);
+footprints(x, L.row2Top);
+c.fontText(FIGURE, steps, x + SYMBOL_W + SYMBOL_GAP, digitY(FIGURE, L.row2Top), paper);
 
-const wA = textWidth(altitude, R);
-drawCentered(altitude, L.row2Top, R, paper);
-const row2Middle = L.row2Top + readingHalf;
-const half = Math.trunc(wA / 2) + L.iconGap + 8;
-if (m.notification_count > 0) c.icon(Icon.Notifications, 120 - half, row2Middle, 16, paper);
-if (m.vibration_on) vibrationIcon(120 + half, row2Middle, paper);
-
-// ---- battery, date, time, next event --------------------------------------
+// ---- battery, date, time ---------------------------------------------------
 const bx = 120 - Math.trunc(L.batteryW / 2), by = L.batteryY;
 c.rect(bx, by, L.batteryW, L.batteryH, ink);
 c.rect(bx + 1, by + 1, L.batteryW - 2, L.batteryH - 2, ink);
-for (const [x, y] of [[bx, by], [bx + L.batteryW - 1, by], [bx, by + L.batteryH - 1],
-                      [bx + L.batteryW - 1, by + L.batteryH - 1]]) {
-  c.pixel(x, y, !ink);        // knock the corner pixels out: slightly rounded
+for (const [px, py] of [[bx, by], [bx + L.batteryW - 1, by], [bx, by + L.batteryH - 1],
+                        [bx + L.batteryW - 1, by + L.batteryH - 1]]) {
+  c.pixel(px, py, !ink);      // knock the corner pixels out: slightly rounded
 }
 c.fillRect(bx + 2, by + 2,
-    Math.round((L.batteryW - 4) * Math.max(0, Math.min(100, m.battery_percent)) / 100),
+    Math.trunc(((L.batteryW - 4) * Math.max(0, Math.min(100, m.battery_percent)) + 50) / 100),
     L.batteryH - 4, ink);
 c.fillRect(bx + L.batteryW, by + 4, 2, L.batteryH - 8, ink);
+if (m.bluetooth_connected) c.icon(Icon.Bluetooth, bx - 11, by + Math.trunc(L.batteryH / 2), 16, ink);
+if (m.charging) {             // a bolt just right of the battery's tip
+  const lx = bx + L.batteryW + 5, ly = by - 1;
+  c.fillPoly([[lx + 6, ly], [lx, ly + 8.5], [lx + 4.5, ly + 8.5], [lx + 2.5, ly + 15],
+              [lx + 10, ly + 6], [lx + 5.5, ly + 6], [lx + 8.5, ly]], ink ? 100 : 0);
+}
 
-drawCentered(WEEKDAYS[m.weekday % 7] + " " + m.day + " " + MONTHS[m.month - 1],
-             L.dateTop, KIND.date, ink);
-// The colon is drawn as two round dots, not the font's glyph: Archivo's dots
-// are square, and a font's colon sits on the baseline, which looks low
-// between digits. The dots are centred on the middle of the digits.
-const K = KIND.time;
+const date = WEEKDAYS[m.weekday % 7] + " " + m.day + " " + MONTHS[m.month - 1];
+c.fontText(DATE, date, 120 - Math.trunc(c.fontTextWidth(DATE, date) / 2), capY(DATE, L.dateTop), ink);
+
+// The colon is two round dots centred on the middle of the digits, not the
+// font's glyph.
 const hours = two(m.hour), minutes = two(m.minute);
-const wHours = textWidth(hours, K), wColon = textWidth(":", K);
-const timeLeft = 120 - Math.trunc((wHours + wColon + textWidth(minutes, K)) / 2);
-drawText(hours, timeLeft, L.timeTop, K, ink);
-drawText(minutes, timeLeft + wHours + wColon, L.timeTop, K, ink);
-const colonX = timeLeft + wHours + Math.trunc(wColon / 2);
-const colonMiddle = L.timeTop + Math.trunc(digitRows(K) / 2) - L.colonNudge;
+const wHours = c.fontTextWidth(TIME, hours);
+const timeLeft = 120 - Math.trunc((wHours + L.colonWidth + c.fontTextWidth(TIME, minutes)) / 2);
+c.fontText(TIME, hours, timeLeft, digitY(TIME, L.timeTop), ink);
+c.fontText(TIME, minutes, timeLeft + wHours + L.colonWidth, digitY(TIME, L.timeTop), ink);
+const colonX = timeLeft + wHours + Math.trunc(L.colonWidth / 2);
+const colonMiddle = L.timeTop + Math.trunc(digitRows(TIME) / 2);
 c.fillCircle(colonX, colonMiddle - L.colonSpread, L.colonRadius, ink);
 c.fillCircle(colonX, colonMiddle + L.colonSpread, L.colonRadius, ink);
 
-// What is coming up next (calendar or phone alarm), in 24-hour time.
+// ---- what is coming up next (calendar or phone alarm), 24-hour ------------
+// "14:00   Title", up to two lines; three spaces after the time leave room
+// for a small square bullet. A long title is cut with "..." on line two.
 function clockText(epoch) {
   const seconds = epoch % 86400;
   return two(Math.floor(seconds / 3600)) + ":" + two(Math.floor(seconds / 60) % 60);
+}
+// The widest a line can be at rows top..top+height (peek::chord), less the inset.
+function chord(top, height) {
+  const far = Math.max(Math.abs(top - 120), Math.abs(top + height - 120));
+  return far >= 118 ? 0 : Math.floor(2 * Math.sqrt(118 * 118 - far * far)) - 12 - L.eventInset;
+}
+// Word wrap as peek::wrap does: the last line is cut with "...".
+function wrap(text, maxLines) {
+  const lines = [];
+  let rest = text;
+  while (lines.length < maxLines) {
+    rest = rest.replace(/^ +/, "");
+    if (!rest) break;
+    const width = chord(L.eventTop + lines.length * L.eventLineHeight, capRows(EVENT) + 3);
+    const fits = s => c.fontTextWidth(EVENT, s) <= width;
+    let line;
+    if (lines.length + 1 === maxLines) {
+      line = rest;
+      if (!fits(line)) {
+        while (line && c.fontTextWidth(EVENT, line + "...") > width) line = line.slice(0, -1);
+        line = line.replace(/ +$/, "") + "...";
+      }
+      rest = "";
+    } else {
+      let end = 0;
+      for (;;) {
+        const next = rest.slice(end).search(/[^ ]/);
+        if (next < 0) break;
+        let wordEnd = rest.indexOf(" ", end + next);
+        if (wordEnd < 0) wordEnd = rest.length;
+        if (fits(rest.slice(0, wordEnd))) { end = wordEnd; continue; }
+        const hyphen = rest.lastIndexOf("-", wordEnd - 2);
+        if (hyphen > end + next && fits(rest.slice(0, hyphen + 1))) {
+          end = hyphen + 1;   // break after a hyphen when that part fits
+        } else if (end === 0) {      // one word wider than the line: break it
+          end = wordEnd;
+          while (end > 1 && !fits(rest.slice(0, end))) end--;
+        }
+        break;
+      }
+      line = rest.slice(0, end);
+      rest = rest.slice(end);
+    }
+    lines.push(line);
+  }
+  return lines;
 }
 if (m.time_valid) {
   const local = m.local_epoch;
   const event = m.event_utc ? m.event_utc + m.utc_offset_seconds : 0;
   const alarm = m.next_alarm_utc ? m.next_alarm_utc + m.utc_offset_seconds : 0;
-  let line = "";
+  let text = "";
   if (event && event >= local && event - local <= 86400) {
-    line = clockText(event) + " " + m.event_title;
+    text = clockText(event) + "   " + m.event_title;
   } else if (alarm && alarm >= local && alarm - local <= 86400) {
-    line = clockText(alarm) + " Alarm";
+    text = clockText(alarm) + "   Alarm";
   }
-  if (line) drawCentered(fitted(line, KIND.event, L.eventMaxWidth), L.eventTop, KIND.event, ink);
+  const cap = capRows(EVENT);
+  wrap(text, 2).forEach((line, i) => {
+    const top = L.eventTop + i * L.eventLineHeight;
+    const width = c.fontTextWidth(EVENT, line);
+    const left = 120 - Math.trunc(width / 2);
+    // A strip of background keeps the text clear of the dusk bands.
+    c.fillRect(left - 3, top - 2, width + 6, cap + 6, !ink);
+    c.fontText(EVENT, line, left, capY(EVENT, top), ink);
+    if (i === 0) {
+      const bullet = left + c.fontTextWidth(EVENT, line.slice(0, 5)) +
+                     Math.trunc(c.fontTextWidth(EVENT, "   ") / 2) - 1;
+      c.fillRect(bullet, top + Math.trunc(cap / 2) - 1, 3, 3, ink);
+    }
+  });
 }
 `;
 
@@ -951,6 +971,7 @@ const FIELDS = [
   { id: "time_valid", label: "Time is set", type: "checkbox", value: true },
   { id: "steps", label: "Steps", type: "number", value: 4821, min: 0 },
   { id: "battery_percent", label: "Battery %", type: "number", value: 68, min: 0, max: 100 },
+  { id: "charging", label: "Charging", type: "checkbox", value: false },
   { id: "phone_weather_valid", label: "Phone weather", type: "checkbox", value: true },
   { id: "forecast_temperature_c", label: "Phone temperature (C)", type: "number", value: 21 },
   { id: "weather_condition", label: "Condition (20 chars)", type: "text",
@@ -963,8 +984,8 @@ const FIELDS = [
     min: 300, max: 1100 },
   { id: "sea_level_hpa", label: "Phone sea-level pressure (hPa, 0 = none)", type: "number",
     value: 1013, min: 0, max: 1100 },
-  { id: "sunrise", label: "Sunrise (simulator only)", type: "time", value: "06:00" },
-  { id: "sunset", label: "Sunset (simulator only)", type: "time", value: "18:00" },
+  { id: "sunrise", label: "Sunrise", type: "time", value: "06:00" },
+  { id: "sunset", label: "Sunset", type: "time", value: "18:00" },
   { id: "vibration_on", label: "Vibration on", type: "checkbox", value: true },
   { id: "bluetooth_connected", label: "Phone connected", type: "checkbox", value: true },
   { id: "notification_count", label: "Notifications", type: "number", value: 2, min: 0, max: 5 },
@@ -1054,6 +1075,7 @@ function buildModel() {
     local_epoch: local, utc_offset_seconds: 0, time_valid: fieldValue("time_valid"),
     steps: fieldValue("steps"),
     battery_percent: fieldValue("battery_percent"), battery_valid: true,
+    charging: fieldValue("charging"), accelerometer_valid: true,
     environment_valid: fieldValue("environment_valid"),
     temperature_tenths_c: fieldValue("temperature_c") * 10,
     humidity_percent: fieldValue("humidity_percent"), pressure_hpa: fieldValue("pressure_hpa"),
