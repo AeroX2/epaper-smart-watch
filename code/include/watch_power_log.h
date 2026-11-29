@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include "watch_flash_ring.h"
+
 class WatchFlash;
 
 // One power log record: 64 bytes, little-endian (the MCU's own order),
@@ -54,21 +56,16 @@ struct __attribute__((packed)) PowerLogRecord {
 static_assert(sizeof(PowerLogRecord) == 64, "PowerLogRecord must be 64 bytes");
 
 // Battery-use log: a ring of PowerLogRecords in the top 2 MiB of the
-// external flash, about 22 days at one record a minute. The oldest sector is
-// erased when the ring wraps. Records are found again after a reset by their
-// sequence numbers, so nothing else is stored.
+// external flash, about 22 days at one record a minute (see WatchFlashRing).
 class WatchPowerLog {
  public:
   static constexpr uint32_t REGION_START = 0x200000UL;
   static constexpr uint32_t REGION_SIZE = 0x200000UL;
   static constexpr uint32_t RECORD_SIZE = sizeof(PowerLogRecord);
-  static constexpr uint32_t SECTORS = REGION_SIZE / 4096UL;
-  static constexpr uint32_t PER_SECTOR = 4096UL / RECORD_SIZE;
-  static constexpr uint32_t SLOTS = SECTORS * PER_SECTOR;
 
   // Finds the newest record. Without a working flash the log is disabled.
   void begin(WatchFlash& flash, Print& out);
-  bool available() const { return flash_ != nullptr; }
+  bool available() const { return ring_.available(); }
 
   // Fills seq and crc, then writes the record. False if it could not.
   bool append(PowerLogRecord& record);
@@ -81,15 +78,5 @@ class WatchPowerLog {
   void printStatus(Print& out) const;
 
  private:
-  static uint32_t slotAddress(uint32_t slot) {
-    return REGION_START + slot * RECORD_SIZE;
-  }
-  bool readRecord(uint32_t slot, PowerLogRecord& record);
-  static bool valid(const PowerLogRecord& record);
-
-  WatchFlash* flash_ = nullptr;
-  uint32_t next_slot_ = 0;  // where the next record goes
-  uint32_t next_seq_ = 1;
-  uint32_t records_ = 0;    // valid records found at begin + appended
-  uint32_t write_failures_ = 0;
+  WatchFlashRing ring_{REGION_START, REGION_SIZE, RECORD_SIZE};
 };
