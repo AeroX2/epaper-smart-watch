@@ -48,20 +48,23 @@ bool WatchDisplayController::renderImpl(Print& out,
                     : F("Periodic full UI cleaning refresh"));
   }
 
-  // The cleaning refresh: two quick refreshes, the old screen to plain white
-  // and white to the new screen. Every pixel that was black is driven to
-  // white and every pixel of the new screen is driven from white, with the
-  // quick waveform, which drives hard. Measured with the webcam: the vendor
-  // cleaning waveform (showFrame) under-drives this panel (washed-out
-  // blacks, a black panel needs two passes to turn white) and left ghosts of
-  // the launcher in the dithered hills; this left none. 1.45 s against
-  // 1.2 s. The vendor waveform stays for when the old screen is not known.
+  // The cleaning refresh: two quick refreshes via plain white. Passing an
+  // all-black (0xFF) previous buffer forces the KW LUT to drive EVERY pixel
+  // through a black -> white clearing pulse, including pixels that were
+  // already white in previous_framebuffer_ but accumulated faint ghosts over
+  // earlier partial updates. Then white -> new screen drives the new blacks.
   bool quick_clean = false;
-  if (clean_refresh && history_valid_ && kw_mode_) {
-    static uint8_t white[sizeof(previous_framebuffer_)];  // all zero: white
-    out.println(F("Cleaning: old screen -> white -> new screen (quick)"));
-    if (display_.showFrameKw(white, previous_framebuffer_,
-                             WatchUi::framebufferStride(), out)) {
+  if (clean_refresh && kw_mode_) {
+    static const uint8_t white[sizeof(previous_framebuffer_)]{};  // all 0x00
+    static uint8_t all_black[sizeof(previous_framebuffer_)];
+    static bool black_ready = false;
+    if (!black_ready) {
+      memset(all_black, 0xFF, sizeof(all_black));
+      black_ready = true;
+    }
+    out.println(F("Cleaning: all-black -> white -> new screen (quick)"));
+    if (display_.showFrameKw(white, all_black, WatchUi::framebufferStride(),
+                             out)) {
       memset(previous_framebuffer_, 0, sizeof(previous_framebuffer_));
       quick_clean = true;
     } else {

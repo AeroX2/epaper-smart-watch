@@ -287,12 +287,13 @@ commands still require `x` before every high-voltage update.
 At normal boot the watch clears the panel to white and renders the clock face. Press `u` in the
 console to redraw the current screen using the ordinary UI refresh policy.
 Press uppercase `U` to force a cleaning refresh of the current UI immediately; the same cleaning
-sequence also runs automatically after ten ordinary UI updates. Cleaning is two quick refreshes, the
-old screen to plain white and white to the new screen (1.45 s): every black pixel is driven to
-white and every new pixel from white with the quick waveform, which drives hard. The vendor
-cleaning waveform (`ET011TJ1::showFrame`, 1.2 s) under-drives this panel (photographed: washed-out
-blacks, a black panel needs two passes to turn white, launcher ghosts left in the dithered hills),
-so it is only used when the old screen is not known (boot, after a failed refresh).
+sequence also runs automatically after ten ordinary UI updates. Cleaning is two quick refreshes via
+plain white (1.45 s). The first pass is told the old screen was all black, so every pixel, including
+ones that were already white but carried a faint ghost, gets a black-to-white pulse; the second
+drives the new screen from white. The vendor cleaning waveform (`ET011TJ1::showFrame`, 1.2 s)
+under-drives this panel (photographed: washed-out blacks, a black panel needs two passes to turn
+white, launcher ghosts left in the dithered hills), so it is only used when the quick refresh
+fails.
 Once active on the clock screen, it refreshes at minute boundaries. Every refresh returns the
 ET011TJ1 to reset with its booster off.
 
