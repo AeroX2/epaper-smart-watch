@@ -49,7 +49,7 @@ import Sketcher  # noqa: F401
 
 HERE = r"C:\Users\James\Documents\git\epaper-smart-watch\case\sculpted"
 SRC = os.path.join(os.path.dirname(HERE), "case.FCStd")
-NAME = "case-swept-v30"
+NAME = "case-swept-v32"
 DST = os.path.join(HERE, NAME + ".FCStd")
 LOG = open(os.path.join(HERE, "report.txt"), "w")
 V = App.Vector
@@ -65,8 +65,14 @@ GROW = 1.0           # wall moved out by this much
 R_OLD = 20.0
 END_X = 23.0
 OLD_FLANK = ((26.10, 13.30), (13.46, 14.80))   # flank line in the old base sketch
-TOP_Z = 1.0          # top land = lip height (glass top is at 0.7)
-LAND_R = 17.4        # circular flat land round the glass
+TOP_Z = 1.55         # raised +0.55 mm over base deck so 34x1.0 mm crystal + 0.40 mm chapter ring sit over 0.60 mm solid deck
+LAND_R = 17.8        # circular flat land round the 34 mm crystal (leaves 0.68 mm protective lip)
+GLASS_POCKET_R = 17.12   # 34.24 mm pocket (+0.12 mm radial clearance for a 34.0 x 1.0 mm flat crystal)
+CHAPTER_SEAT_Z = 0.10    # chapter ring rests here (0.60 mm solid deck above the -0.50 cavity ceiling)
+CHAPTER_H = 0.40         # chapter ring thickness (5 layers at 0.08 mm; crystal sits at Z +0.50 .. +1.50)
+CHAPTER_R_IN = 14.15     # masks display dead border cleanly (active area is R14.0, window is R15.0)
+CHAPTER_R_OUT = 17.00    # 0.12 mm radial clearance inside GLASS_POCKET_R
+CHAPTER_INLAY_D = 0.24   # flush multicolor inlay depth (3 layers at 0.08 mm)
 SLOPE_Y = 0.51       # fall of the top per mm, across the wrist (27 deg)
 SLOPE_X = 0.2536     # fall along the strap (14 deg): any steeper and the top meets the display at the cavity ends
 TOP_BOTTOM_Z = -6.0
@@ -79,27 +85,28 @@ WINDOW_TOP_Z = -3.6   # hinge groove: from the rim up to here, just above the do
 WINDOW_MARGIN = 0.7   # groove starts this far past the hinge line, clear of the round slot end
 GROOVE_WIDTH = 4.0    # and runs this far along the tongue
 HINGE_THICKNESS = 1.0 # wall left at the groove; must exceed the bottom bevel
-GAP = 10.0            # half the gap between the cheeks (20 mm band)
-BAR_X, BAR_Z, BAR_R = 25.4, -11.3, 0.6   # spring bars: under the USB plug (plug body is -2.0 .. -8.5)
-NOSE_R = 2.2          # cheek end is a circle round the bar: 1.6 mm of wall round the hole
+GAP = 11.0            # half the gap between the cheeks (22 mm band; sleeker 3.35 mm cheeks)
+BAR_X, BAR_Z, BAR_R = 25.2, -9.8, 0.6   # raised spring bars: clears USB-C plug (-8.5) while flush with caseback island
+NOSE_R = 2.0          # cheek end is a circle round the bar: 1.4 mm of wall round the hole
 END_ROOT_X = 22.6     # the end pieces start here, inside the end wall
-HOOD_X = 28.8         # front of the swept ends (band wraps the bar out to X = 28.0)
+HOOD_X = 27.2         # front of the open cheeks (flush with BAR_X + NOSE_R = 27.2; 54.4 mm end to end)
 SHELL_T = 2.4         # shell thickness at the centre line (the top cut thins it to about 1.6 at the cheeks)
-SKIRT_Z = -8.3        # the sweep ends here, just above the band (band top is near -8.7)
+SKIRT_Z = -8.0        # the sweep ends here, just above the 22 mm band
 TOP_RAISE = 0.3       # the ends are built this much proud of the top and cut back by SculptTop
-FEET_CUT = 0.5        # cut off the bottom of each cheek nose
-CORNER_R = 3.5        # plan-view radius of the four corners of the ends
+FEET_CUT = 0.4        # cut off the bottom of each cheek nose (foot at Z -11.40, flush with -11.38 island)
+CORNER_R = 2.2        # plan-view radius of the four corners of the ends (fits 3.35 mm cheek width)
 SHOULDER_RADII = (1.5, 1.4, 1.2, 0.9)
 CREST_FILLET = 0.4
 FLAP_GAP = 0.2        # clearance round the USB flap
-FLAP_BLOCK_X = 25.9   # the flap is solid behind its shell out to here
-FLAP_BASE_Z = -7.8    # and down to here (the band's top is near -8.7)
-RAIL_X0, RAIL_W = 24.0, 1.0   # the cheeks' ribs: where they start along X and how thick they are
+FLAP_FRONT_X = 25.00  # symmetrical front face of both the +X USB flap and -X end bridge (open cheeks reach 27.2)
+FLAP_BLOCK_X = 25.00
+FLAP_BASE_Z = -7.8    # and down to here (the band's top is near -8.2)
+RAIL_X0, RAIL_W = 23.6, 0.9   # the cheeks' ribs: where they start along X and how thick they are
 RAIL_H = 0.8          # how far they stand out from the cheek's inner face
 RAIL_TOP_Z = -3.75    # their top; the flap's roof over the grooves is 1 mm thick there
 RAIL_FIT = 0.12       # clearance each side of a rib in its groove
 PORT_TOP_Z = -3.27    # top edge of the port opening (flat across Y +-3), in the end wall X 22.18 .. 23.0
-CATCH_REACH = 0.4     # how far the catch reaches under that edge
+CATCH_REACH = 0.20    # how far the solid 45-deg detent ridge reaches under that edge (no fragile spring slits)
 SPRING_T = 0.6        # the catch sits on a strip this thick,
 SPRING_H = 1.8        # this tall,
 SPRING_HALF = 8.0     # and this long each way from the middle; it is held at both ends and bows in the middle
@@ -112,8 +119,15 @@ SWEEP_PROUD = 0.3     # the end pieces are built this much proud of the sweep an
 # standing 1.5 mm proud at Z = -10.58, flat out to R18.19.)
 UNDER_X0 = 17.0       # the underside curve leaves the caseback level here
 LUG_ROOT_R = 18.0     # the lug roots start inside the flat of the raised caseback, so they run out of it flush
-SCOOP_R = 4.0         # plan radius of the scoop between the lugs, where it runs on from each cheek's inner face
-SCOOP_BLEND = 2.0     # the scoop's wall curves into its floor (the lid's plate) with this radius
+SCOOP_R = 2.5         # plan radius of the scoop between the 22 mm lugs (leaves 0.64 mm wall at screw wells)
+SCOOP_BLEND = 1.5     # the scoop's wall curves into its floor (the lid's plate) with this radius
+ISLAND_R = 14.5       # the contact island on the caseback: radius,
+ISLAND_H = 0.8        # how far it stands proud of the caseback,
+ISLAND_EDGE_R = 1.5   # and the radius its face rolls off with at the edge
+VENT_X = (0.0, 7.0, -7.0)   # vent channels across the island (along Y) at these X; one more runs along X
+VENT_D = 0.9          # channel depth from the island's face (0.1 into the caseback's 0.8 shell)
+VENT_FLOOR_R = 0.8    # the channel's round floor
+VENT_EDGE_R = 0.4     # the channel's edges are rounded over with this radius
 
 assert HINGE_THICKNESS >= BOTTOM_BEVEL + 0.2
 assert BAR_X - NOSE_R >= END_X + 0.15
@@ -425,6 +439,18 @@ for name, x0, depth in (("SculptCeilingStep", CEIL_STEP_X, CEIL_STEP), ("SculptC
     f.Length = depth
     add(f, +1)
 
+# Raise the top deck from Z = 1.00 up to TOP_Z (1.55) so the 34.0 x 1.0 mm crystal and 0.40 mm
+# internal chapter ring have room above the 0.60 mm solid deck floor (Z -0.50 .. +0.10).
+# Body z = -Z, so Reversed=True pads upward toward +Z (global).
+s = sketch("SculptTopRaiseSketch", plan_at(-0.8))
+s.addGeometry(outline_geometry(), False)
+s.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 15.0), False)
+f = body.newObject("PartDesign::Pad", "SculptTopRaise")
+f.Profile = s
+f.Length = TOP_Z - 0.8
+f.Reversed = True
+add(f, +1)
+
 # ---------------------------------------------------------------- the swept ends
 _nrm = math.hypot(SLOPE_X, 1)
 _n = (SLOPE_X / _nrm, 1 / _nrm)                     # upward normal of the top line in side view
@@ -523,12 +549,24 @@ def on_corner(p, tol=0.03):
 
 
 half_w = flank_y(END_ROOT_X) + 0.6
-s = sketch("SculptEndShellSketch", side_at(0))
-shell_profile(s, -1, END_ROOT_X, SWEEP_PROUD)                   # far end only; the USB end's shell is the flap
-f = body.newObject("PartDesign::Pad", "SculptEndShell")
+# Symmetrical compact end bridge at the far (-X) end, mirroring the +X USB flap (X = -22.6 .. -FLAP_FRONT_X)
+# so both 12 o'clock and 6 o'clock have identical open-lug projection out to +-HOOD_X.
+_ba0 = sweep_angle(END_ROOT_X, SWEEP_PROUD)
+_ba1 = sweep_angle(FLAP_FRONT_X, SWEEP_PROUD)
+_bp0 = sweep_pt(SWEEP_R + SWEEP_PROUD, _ba0)
+_bpm = sweep_pt(SWEEP_R + SWEEP_PROUD, (_ba0 + _ba1) / 2)
+_bp1 = sweep_pt(SWEEP_R + SWEEP_PROUD, _ba1)
+s = sketch("SculptEndBridgeSketch", side_at(0))
+s.addGeometry([
+    Part.ArcOfCircle(V(-_bp0[0], _bp0[1], 0), V(-_bpm[0], _bpm[1], 0), V(-_bp1[0], _bp1[1], 0)),
+    Part.LineSegment(V(-_bp1[0], _bp1[1], 0), V(-FLAP_FRONT_X, FLAP_BASE_Z, 0)),
+    Part.LineSegment(V(-FLAP_FRONT_X, FLAP_BASE_Z, 0), V(-END_ROOT_X, FLAP_BASE_Z, 0)),
+    Part.LineSegment(V(-END_ROOT_X, FLAP_BASE_Z, 0), V(-_bp0[0], _bp0[1], 0)),
+], False)
+f = body.newObject("PartDesign::Pad", "SculptEndBridge")
 f.Profile = s
 f.SideType = "Symmetric"
-f.Length = 2 * half_w
+f.Length = 2 * (GAP + 0.5)
 add(f, +1)
 
 for tag, y in (("A", GAP), ("B", -GAP)):
@@ -668,6 +706,16 @@ dressup("PartDesign::Fillet", "SculptCrest", tip,
                    and min(math.hypot(v.X, v.Y) for v in e.Vertexes) > LAND_R - 0.1), "Radius", (CREST_FILLET, 0.3))
 add.volume = body.Tip.Shape.Volume
 
+# Circular 34 mm glass + internal chapter-ring pocket (R = GLASS_POCKET_R, down to CHAPTER_SEAT_Z).
+# Leaves a 0.60 mm solid deck (Z -0.50 .. +0.10) around the R15.0 display window, with the 0.40 mm
+# chapter ring at Z +0.10 .. +0.50 and the 34.0 x 1.0 mm crystal at Z +0.50 .. +1.50 (0.05 mm sub-flush).
+s = sketch("SculptGlassPocketSketch", plan_at(-TOP_Z - 0.1))
+s.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), GLASS_POCKET_R), False)
+f = body.newObject("PartDesign::Pocket", "SculptGlassPocket")
+f.Profile = s
+f.Length = (TOP_Z + 0.1) - CHAPTER_SEAT_Z
+add(f, -1)
+
 # ---------------------------------------------------------------- bar holes and feet
 s = sketch("SculptBarHolesSketch", side_at(0))
 for sx in (1, -1):
@@ -680,15 +728,18 @@ f.Length2 = GAP + 0.5
 add(f, -1)
 
 feet_z = FOOT_Z
+_bb_before = body.Tip.Shape.BoundBox
+log("before SculptFeet: body ZMin=%.2f ZMax=%.2f, target -feet_z=%.2f" % (_bb_before.ZMin, _bb_before.ZMax, -feet_z))
 s = sketch("SculptFeetSketch", plan_at(-feet_z))
 rect(s, -45, -35, 45, 35)
 f = body.newObject("PartDesign::Pocket", "SculptFeet")
 f.Profile = s
-f.Type = 1
-f.Refine = True
+f.Type = 0
+f.Length = 3.0
+f.Refine = False
 before = add.volume
 doc.recompute()
-if before - f.Shape.Volume > 30:        # only the four nose tips may go
+if not f.Shape.isValid() or f.Shape.isNull() or before - f.Shape.Volume > 30 or before - f.Shape.Volume < 0.05:
     f.Reversed = not f.Reversed
     doc.recompute()
 log("%-22s valid=%s volume %+.2f (four small tips only)" % ("SculptFeet", f.Shape.isValid(), f.Shape.Volume - before))
@@ -1102,35 +1153,104 @@ assert _inner.Volume < 0.1
 _out = lid.Shape.cut(Part.makeBox(46, 44, 30, V(-23, -22, -20)))
 log("lid outside X +-23: %.3f mm3 (must be 0)" % _out.Volume)
 
-# ---------------------------------------------------------------- USB flap (separate part, meant for TPU)
+# ---------------------------------------------------------------- lid: contact island and vent channels
+# For airflow on the wrist: a round island stands proud of the caseback, so only it touches the skin and a
+# ring of air is left round it, and channels cross the island so its middle is vented too. Every edge that
+# touches skin is rounded in the profile itself (no fillet steps).
+_zc = LID_BOSS_Z + 0.5                                   # the caseback in side-sketch coordinates
+_zi = _zc - ISLAND_H                                     # the island's face
+_th = math.acos(1 - ISLAND_H / ISLAND_EDGE_R)
+_a = ISLAND_EDGE_R * math.sin(_th)
+s = sketch("LidIslandSketch", side_at(0), lid)
+s.addGeometry([
+    Part.LineSegment(V(0, _zc + 0.1, 0), V(0, _zi, 0)),
+    Part.LineSegment(V(0, _zi, 0), V(ISLAND_R - _a, _zi, 0)),
+    Part.ArcOfCircle(Part.Circle(V(ISLAND_R - _a, _zi + ISLAND_EDGE_R, 0), V(0, 0, 1), ISLAND_EDGE_R),
+                     -math.pi / 2, -math.pi / 2 + _th),
+    Part.LineSegment(V(ISLAND_R, _zc, 0), V(ISLAND_R, _zc + 0.1, 0)),
+    Part.LineSegment(V(ISLAND_R, _zc + 0.1, 0), V(0, _zc + 0.1, 0)),
+], False)
+_v = lid.Shape.Volume
+f = lid.newObject("PartDesign::Revolution", "LidIsland")
+f.Profile = s
+f.ReferenceAxis = (s, ["V_Axis"])
+f.Angle = 360
+f.Refine = True
+lid.Tip = f
+doc.recompute()
+assert f.isValid() and f.Shape.isValid() and len(f.Shape.Solids) == 1
+log("LidIsland              valid=%s solids=%d volume %+.1f (R %.1f, %.1f proud of the caseback, face at Z %.2f; feet at Z %.2f)" % (
+    f.Shape.isValid(), len(f.Shape.Solids), f.Shape.Volume - _v, ISLAND_R, ISLAND_H, LID_BOSS_Z - ISLAND_H, FOOT_Z))
+_v = f.Shape.Volume
+
+VENT_HALF = math.sqrt(VENT_D * (2 * (VENT_FLOOR_R + VENT_EDGE_R) - VENT_D))   # half width at the mouth
+
+
+def vent_profile(sk, c):
+    """A channel's section centred on sketch x = c: round floor, edges rounded over into the island's face."""
+    c1 = V(c, _zi + VENT_D - VENT_FLOOR_R, 0)
+    al = math.atan2(VENT_EDGE_R + VENT_FLOOR_R - VENT_D, VENT_HALF)
+    sk.addGeometry([
+        Part.ArcOfCircle(Part.Circle(c1, V(0, 0, 1), VENT_FLOOR_R), al, math.pi - al),
+        Part.ArcOfCircle(Part.Circle(V(c + VENT_HALF, _zi + VENT_EDGE_R, 0), V(0, 0, 1), VENT_EDGE_R),
+                         -math.pi + al, -math.pi / 2),
+        Part.ArcOfCircle(Part.Circle(V(c - VENT_HALF, _zi + VENT_EDGE_R, 0), V(0, 0, 1), VENT_EDGE_R),
+                         -math.pi / 2, -al),
+        Part.LineSegment(V(c + VENT_HALF, _zi, 0), V(c + VENT_HALF, _zi - 0.3, 0)),
+        Part.LineSegment(V(c + VENT_HALF, _zi - 0.3, 0), V(c - VENT_HALF, _zi - 0.3, 0)),
+        Part.LineSegment(V(c - VENT_HALF, _zi - 0.3, 0), V(c - VENT_HALF, _zi, 0)),
+    ], False)
+
+
+# across the wrist (along Y): these open to the ring at both sides of the watch
+sk = sketch("LidVentsAcrossSketch", side_at(0), lid)
+for _c in VENT_X:
+    vent_profile(sk, _c)
+_removed = cut_step("PartDesign::Pocket", "LidVentsAcross", sk, Type=0, Length=2 * (ISLAND_R + 1), SideType="Symmetric")
+# one lengthwise (along X) joining them, opening to the ring toward each strap
+_frontl = App.Matrix()
+_frontl.A11, _frontl.A21, _frontl.A31 = 0, 1, 0
+_frontl.A12, _frontl.A22, _frontl.A32 = 0, 0, -1
+_frontl.A13, _frontl.A23, _frontl.A33 = -1, 0, 0
+sk = sketch("LidVentAlongSketch", App.Placement(V(0, 0, 0), App.Rotation(_frontl)), lid)
+vent_profile(sk, 0)
+_removed += cut_step("PartDesign::Pocket", "LidVentAlong", sk, Type=0, Length=2 * (ISLAND_R + 1), SideType="Symmetric")
+
+
+def _zspan(x, y):
+    c = lid.Shape.common(Part.makeLine(V(x, y, -13), V(x, y, -8.5)))
+    return sorted((round(e.BoundBox.ZMin, 2), round(e.BoundBox.ZMax, 2)) for e in c.Edges)
+
+
+_floor = _zspan(VENT_X[1], 3.0)[0]
+log("LidVentsAcross, Along  valid, 1 solid, volume %+.1f (%d across at X %s and 1 along; %.2f wide at the mouth, %.2f deep)" % (
+    -_removed, len(VENT_X), list(VENT_X), 2 * VENT_HALF, VENT_D))
+log("lid under a channel: material Z %s (shell left %.2f mm); on the island %s; in the ring round it %s" % (
+    _floor, _floor[1] - _floor[0], _zspan(3.5, 3.5), _zspan(ISLAND_R + 1.5, 0)))
+assert _floor[1] - _floor[0] >= 0.6
+assert abs(lid.Shape.common(hollow).Volume - hollow_before) < 0.01
+
+# ---------------------------------------------------------------- USB flap (separate compact port cover, tucked between open cheeks)
 flap = doc.addObject("PartDesign::Body", "UsbFlap")
 flap.Label = "USB flap"
 gside = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 90))      # global side view: x = X, y = Z
 fx0 = END_X + FLAP_GAP
+fx1 = FLAP_FRONT_X
+_a0, _a1 = sweep_angle(fx0), sweep_angle(fx1)
+_p0, _pm, _p1 = sweep_pt(SWEEP_R, _a0), sweep_pt(SWEEP_R, (_a0 + _a1) / 2), sweep_pt(SWEEP_R, _a1)
 s = sketch("UsbFlapShellSketch", gside, flap)
-shell_profile(s, +1, fx0)
+s.addGeometry([
+    Part.ArcOfCircle(V(_p0[0], _p0[1], 0), V(_pm[0], _pm[1], 0), V(_p1[0], _p1[1], 0)),
+    Part.LineSegment(V(_p1[0], _p1[1], 0), V(fx1, FLAP_BASE_Z, 0)),
+    Part.LineSegment(V(fx1, FLAP_BASE_Z, 0), V(fx0, FLAP_BASE_Z, 0)),
+    Part.LineSegment(V(fx0, FLAP_BASE_Z, 0), V(_p0[0], _p0[1], 0)),
+], False)
 f = flap.newObject("PartDesign::Pad", "UsbFlapShell")
 f.Profile = s
 f.SideType = "Symmetric"
 f.Length = 2 * (GAP - FLAP_GAP)
 doc.recompute()
-# solid behind the shell, across the whole width: it covers the port and carries the grooves and the catch
-inner_root = sweep_inner_z(fx0)
-s = sketch("UsbFlapBlockSketch", gside, flap)
-poly(s, [(fx0, inner_root + 0.6), (FLAP_BLOCK_X, sweep_inner_z(FLAP_BLOCK_X) + 0.3),
-         (FLAP_BLOCK_X, FLAP_BASE_Z), (fx0, FLAP_BASE_Z)])
-f = flap.newObject("PartDesign::Pad", "UsbFlapBlock")
-f.Profile = s
-f.SideType = "Symmetric"
-f.Length = 2 * (GAP - FLAP_GAP)
-doc.recompute()
-cut = flap.newObject("PartDesign::SubtractiveLoft", "UsbFlapTop")
-secs = top_sections(flap, "UsbFlapTop", True)
-cut.Profile = secs[0]
-cut.Sections = [secs[1]]
-cut.Ruled = True
-doc.recompute()
-assert cut.Shape.isValid() and len(cut.Shape.Solids) == 1
+assert f.Shape.isValid() and len(f.Shape.Solids) == 1
 
 
 def flap_cut(name, sk, **props):
@@ -1161,31 +1281,16 @@ log("UsbFlapGrooves         removed %.2f mm3 (two grooves, %.2f wide, %.2f deep,
     _v, RAIL_W + 2 * RAIL_FIT, RAIL_H + 0.2 - FLAP_GAP, GROOVE_TOP_Z))
 assert 7.0 < _v < 11.0
 
-# the spring: a strip across the back, cut free above, below and behind, still joined at both ends
-SPRING_TOP_Z = PORT_TOP_Z + 0.12
-SPRING_BOT_Z = SPRING_TOP_Z - SPRING_H
-_xs, _xc, _slit = fx0 + SPRING_T, fx0 + SPRING_T + 0.8, 0.3
-s = sketch("UsbFlapSpringSketch", gside, flap)
-poly(s, [(fx0 - 0.5, SPRING_TOP_Z), (_xs, SPRING_TOP_Z), (_xs, SPRING_BOT_Z), (fx0 - 0.5, SPRING_BOT_Z),
-         (fx0 - 0.5, SPRING_BOT_Z - _slit), (_xc, SPRING_BOT_Z - _slit), (_xc, SPRING_TOP_Z - 0.3),
-         (_xs + 0.15, SPRING_TOP_Z + _slit), (fx0 - 0.5, SPRING_TOP_Z + _slit)])   # sloped roof: keeps the shell over it thick
-_v = flap_cut("UsbFlapSpring", s, SideType="Symmetric", Length=2 * SPRING_HALF)
-log("UsbFlapSpring          removed %.2f mm3; strip %.1f thick, %.1f tall, %.0f long, Z %.2f .. %.2f" % (
-    _v, SPRING_T, SPRING_H, 2 * SPRING_HALF, SPRING_BOT_Z, SPRING_TOP_Z))
-assert _v > 20
-_strip = Part.makeBox(SPRING_T - 0.02, 2 * SPRING_HALF, SPRING_H - 0.02, V(fx0 + 0.01, -SPRING_HALF, SPRING_BOT_Z + 0.01))
-assert flap.Tip.Shape.common(_strip).Volume > 0.99 * _strip.Volume          # the strip is still there
-_room = Part.makeBox(0.7, 2 * SPRING_HALF - 0.1, SPRING_H - 0.1, V(_xs + 0.05, -SPRING_HALF + 0.05, SPRING_BOT_Z - 0.2))
-assert flap.Tip.Shape.common(_room).Volume < 1e-3                           # with room behind it to bow into
 flap_no_catch = flap.Tip.Shape.copy()
 
-# the catch: a ridge on the middle of the strip. Its sloped underside rides down the end wall and bows the
-# strip; at the bottom it springs in under the port's top edge. Its top is sloped too, so a firm push up
-# from under the skirt lets it go.
+# Solid 45-deg self-supporting detent ridge on the back of the flap (no horizontal spring slits,
+# so it prints 100% support-free). Rides over the end wall and clicks 0.20 mm under the port's top edge.
 _tipx = END_X - CATCH_REACH
+_protrusion = fx0 - _tipx
 s = sketch("UsbFlapCatchSketch", gside, flap)
-poly(s, [(fx0 + 0.2, SPRING_TOP_Z - 0.02), (fx0, SPRING_TOP_Z - 0.02), (_tipx, PORT_TOP_Z - 0.3),
-         (_tipx, PORT_TOP_Z - 0.45), (fx0, PORT_TOP_Z - 1.05), (fx0 + 0.2, PORT_TOP_Z - 1.05)])
+poly(s, [(fx0 + 0.2, PORT_TOP_Z - 0.05), (fx0, PORT_TOP_Z - 0.05),
+         (_tipx, PORT_TOP_Z - 0.25), (_tipx, PORT_TOP_Z - 0.40),
+         (fx0, PORT_TOP_Z - 0.40 - _protrusion), (fx0 + 0.2, PORT_TOP_Z - 0.40 - _protrusion)])
 f = flap.newObject("PartDesign::Pad", "UsbFlapCatch")
 f.Profile = s
 f.SideType = "Symmetric"
@@ -1193,7 +1298,96 @@ f.Length = 5.0
 f.Refine = True
 doc.recompute()
 assert f.Shape.isValid() and len(f.Shape.Solids) == 1 and f.Shape.BoundBox.XMin < _tipx + 0.01
-log("UsbFlapCatch           ridge 5 wide, reaching to X %.2f (%.2f under the port's top edge)" % (_tipx, CATCH_REACH))
+log("UsbFlapCatch           solid 45-deg detent ridge 5 wide, reaching to X %.2f (%.2f under the port's top edge)" % (_tipx, CATCH_REACH))
+
+# ---------------------------------------------------------------- parametric internal chapter ring (3 PartDesign::Body parts)
+# Built as real editable FreeCAD PartDesign::Body feature trees (Sketches + Pad / Pocket),
+# sitting under the 34.0 x 1.0 mm crystal at Z = CHAPTER_SEAT_Z .. CHAPTER_SEAT_Z + CHAPTER_H:
+#   - ChapterRing  (matte black/charcoal ASA, with flush inlay pockets)
+#   - ChapterTicks (light grey/silver ASA: 3/6/9 radial bars + eight 5-min dots)
+#   - ChapterPip12 (accent color ASA: 12 o'clock inward-pointing triangle at +X)
+CHAPTER_TOP_Z = CHAPTER_SEAT_Z + CHAPTER_H
+CHAPTER_INLAY_Z0 = CHAPTER_TOP_Z - CHAPTER_INLAY_D
+
+
+def _add_pip12_geo(sk):
+    # 12 o'clock inward-pointing triangle at +X (between R14.15 inner and R17.00 outer)
+    poly(sk, [(14.65, 0.0), (16.45, -0.70), (16.45, 0.70)])
+
+
+def _add_ticks_geo(sk):
+    # 3, 6, 9 o'clock radial bars (90, 180, 270 deg) + eight 5-minute dots
+    bar_w, bar_r0, bar_r1 = 0.55, 14.70, 16.45
+    for deg in (90, 180, 270):
+        rad = math.radians(deg)
+        c, s_a = math.cos(rad), math.sin(rad)
+        corners = [
+            (bar_r0, -bar_w / 2), (bar_r1, -bar_w / 2),
+            (bar_r1, bar_w / 2), (bar_r0, bar_w / 2),
+        ]
+        poly(sk, [(x * c - y * s_a, x * s_a + y * c) for x, y in corners])
+    dot_r_center, dot_rad = 15.58, 0.35  # 0.70 mm diameter dots
+    for deg in (30, 60, 120, 150, 210, 240, 300, 330):
+        rad = math.radians(deg)
+        sk.addGeometry(Part.Circle(V(dot_r_center * math.cos(rad), dot_r_center * math.sin(rad), 0),
+                                   V(0, 0, 1), dot_rad), False)
+
+
+def _pad_up(owner, name, sk, length):
+    f = owner.newObject("PartDesign::Pad", name)
+    f.Profile = sk
+    f.Length = length
+    f.Refine = True
+    owner.Tip = f
+    doc.recompute()
+    assert f.Shape.isValid() and len(f.Shape.Solids) >= 1, name
+    return f
+
+
+def _pocket_down(owner, name, sk, length):
+    before = owner.Tip.Shape.Volume
+    f = owner.newObject("PartDesign::Pocket", name)
+    f.Profile = sk
+    f.Length = length
+    f.Refine = True
+    owner.Tip = f
+    doc.recompute()
+    if f.Shape.isNull() or before - f.Shape.Volume < 1e-3:
+        f.Reversed = not f.Reversed
+        doc.recompute()
+    assert not f.Shape.isNull() and f.Shape.isValid() and len(f.Shape.Solids) == 1, name
+    return f
+
+
+ch_ring_body = doc.addObject("PartDesign::Body", "ChapterRing")
+ch_ring_body.Label = "Chapter ring"
+sk_ring = sketch("ChapterRingBaseSketch", App.Placement(V(0, 0, CHAPTER_SEAT_Z), App.Rotation()), ch_ring_body)
+sk_ring.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), CHAPTER_R_OUT), False)
+sk_ring.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), CHAPTER_R_IN), False)
+_pad_up(ch_ring_body, "ChapterRingBase", sk_ring, CHAPTER_H)
+sk_p12 = sketch("ChapterRingPip12CutSketch", App.Placement(V(0, 0, CHAPTER_TOP_Z), App.Rotation()), ch_ring_body)
+_add_pip12_geo(sk_p12)
+_pocket_down(ch_ring_body, "ChapterRingPip12Cut", sk_p12, CHAPTER_INLAY_D)
+sk_tc = sketch("ChapterRingTicksCutSketch", App.Placement(V(0, 0, CHAPTER_TOP_Z), App.Rotation()), ch_ring_body)
+_add_ticks_geo(sk_tc)
+_pocket_down(ch_ring_body, "ChapterRingTicksCut", sk_tc, CHAPTER_INLAY_D)
+
+ch_pip_body = doc.addObject("PartDesign::Body", "ChapterPip12")
+ch_pip_body.Label = "Chapter 12h pip"
+sk_pip = sketch("ChapterPip12Sketch", App.Placement(V(0, 0, CHAPTER_INLAY_Z0), App.Rotation()), ch_pip_body)
+_add_pip12_geo(sk_pip)
+_pad_up(ch_pip_body, "ChapterPip12Pad", sk_pip, CHAPTER_INLAY_D)
+
+ch_ticks_body = doc.addObject("PartDesign::Body", "ChapterTicks")
+ch_ticks_body.Label = "Chapter ticks"
+ch_ticks_body.AllowCompound = True
+sk_ticks = sketch("ChapterTicksSketch", App.Placement(V(0, 0, CHAPTER_INLAY_Z0), App.Rotation()), ch_ticks_body)
+_add_ticks_geo(sk_ticks)
+_pad_up(ch_ticks_body, "ChapterTicksPad", sk_ticks, CHAPTER_INLAY_D)
+
+bezel_ring = ch_ring_body.Shape.copy()
+bezel_ticks = ch_ticks_body.Shape.copy()
+bezel_pip12 = ch_pip_body.Shape.copy()
 
 doc.recompute()
 bad = [(o.Name, o.State) for o in doc.Objects if "Invalid" in o.State or "Error" in o.State]
@@ -1204,7 +1398,81 @@ new_flap = flap.Shape.copy()
 log("result: tip=%s solids=%d shells=%d (1 = no enclosed voids) valid=%s volume=%.1f" % (
     body.Tip.Name, len(new.Solids), len(new.Shells), new.isValid(), new.Volume))
 log("USB flap: valid=%s solids=%d volume %.1f" % (new_flap.isValid(), len(new_flap.Solids), new_flap.Volume))
+log("Chapter ring: ring=%.1f mm3 (valid=%s), ticks=%.2f mm3 (valid=%s, solids=%d), pip12=%.2f mm3 (valid=%s)" % (
+    bezel_ring.Volume, bezel_ring.isValid(), bezel_ticks.Volume, bezel_ticks.isValid(), len(bezel_ticks.Solids),
+    bezel_pip12.Volume, bezel_pip12.isValid()))
+_visible_names = {
+    "Body", "Body003", "Body001", "PCB_merged", "Display_merged",
+    "UsbFlap", "ChapterRing", "ChapterTicks", "ChapterPip12",
+}
+for _vis_name in list(_visible_names):
+    _vo = doc.getObject(_vis_name)
+    if _vo is not None:
+        _vo.Visibility = True
+        if hasattr(_vo, "Tip") and _vo.Tip is not None:
+            _vo.Tip.Visibility = True
+            _visible_names.add(_vo.Tip.Name)
 doc.save()
+
+
+def _restore_gui_visibility(src_fcstd, dst_fcstd, show_names):
+    """freecadcmd.exe strips GuiDocument.xml on save, making FreeCAD 1.1 GUI open every object hidden."""
+    import copy as _copy
+    import xml.etree.ElementTree as _ET
+    import zipfile as _zipfile
+    with _zipfile.ZipFile(src_fcstd, "r") as zsrc:
+        if "GuiDocument.xml" not in zsrc.namelist():
+            return
+        gui_root = _ET.fromstring(zsrc.read("GuiDocument.xml"))
+    vp_container = gui_root.find(".//ViewProviderData")
+    existing = {vp.attrib.get("name"): vp for vp in vp_container.findall("ViewProvider")}
+    body_tpl = existing["Body"]
+    feat_tpl = existing.get("Pad") or existing.get("Pocket032")
+    with _zipfile.ZipFile(dst_fcstd, "r") as zdst:
+        doc_root = _ET.fromstring(zdst.read("Document.xml"))
+        doc_objs = {o.attrib["name"]: o.attrib.get("type", "") for o in doc_root.findall(".//Objects/Object")}
+    for name, vp in list(existing.items()):
+        if name not in doc_objs:
+            vp_container.remove(vp)
+            del existing[name]
+
+    def _set_vis(vp, val):
+        props = vp.find("Properties")
+        if props is None:
+            return
+        for p in props.findall('Property[@name="Visibility"]'):
+            b = p.find("Bool")
+            if b is not None:
+                b.set("value", "true" if val else "false")
+                return
+        p = _ET.SubElement(props, "Property", {"name": "Visibility", "type": "App::PropertyBool"})
+        _ET.SubElement(p, "Bool", {"value": "true" if val else "false"})
+        props.set("Count", str(len(props.findall("Property"))))
+
+    for name, otype in doc_objs.items():
+        if name not in existing and (name in show_names or "PartDesign::" in otype):
+            vp = _copy.deepcopy(body_tpl if otype == "PartDesign::Body" else feat_tpl)
+            vp.set("name", name)
+            vp.set("expanded", "0")
+            vp_container.append(vp)
+            existing[name] = vp
+        if name in existing:
+            if name in show_names:
+                _set_vis(existing[name], True)
+            elif "PartDesign::" in otype and otype != "PartDesign::Body":
+                _set_vis(existing[name], False)
+    vp_container.set("Count", str(len(vp_container.findall("ViewProvider"))))
+    gui_bytes = _ET.tostring(gui_root, encoding="utf-8", xml_declaration=True)
+    tmp = dst_fcstd + ".tmp"
+    with _zipfile.ZipFile(dst_fcstd, "r") as zin, _zipfile.ZipFile(tmp, "w", _zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            if item.filename != "GuiDocument.xml":
+                zout.writestr(item, zin.read(item.filename))
+        zout.writestr("GuiDocument.xml", gui_bytes)
+    shutil.move(tmp, dst_fcstd)
+
+
+_restore_gui_visibility(SRC, DST, _visible_names)
 
 
 # ---------------------------------------------------------------- checks
@@ -1226,6 +1494,8 @@ log("overlap with display's drawn cable outside the case   new %.4f mm^3" % over
 log("overlap with battery  new %.4f mm^3" % overlap(new, doc.getObject("Body001").Shape))
 log("overlap body / lid %.4f,  body / flap %.4f,  flap / lid %.4f,  flap / PCB %.4f mm^3" % (
     overlap(new, new_lid), overlap(new, new_flap), overlap(new_flap, new_lid), overlap(new_flap, pcb)))
+log("overlap body / bezel %.4f,  ring / ticks %.4f,  ring / pip12 %.4f mm^3" % (
+    overlap(new, bezel_ring), overlap(bezel_ring, bezel_ticks), overlap(bezel_ring, bezel_pip12)))
 log("overlap lid / PCB %.4f,  lid / display %.4f,  lid / battery %.4f mm^3" % (
     overlap(new_lid, pcb), overlap(new_lid, display), overlap(new_lid, doc.getObject("Body001").Shape)))
 probe = Part.makeCylinder(15.38, 2.0, V(0, 0, -0.5))
@@ -1299,6 +1569,22 @@ log("print mesh: chord error %.3f, facets %d, solid=%s, non-manifold=%s, self-in
 new.exportStep(os.path.join(HERE, NAME + ".step"))
 new_lid.exportStep(os.path.join(HERE, NAME + "-lid.step"))
 new_flap.exportStep(os.path.join(HERE, NAME + "-usb-flap.step"))
+
+
+def _flip_face_down(shape):
+    s = shape.copy()
+    s.rotate(V(0, 0, 0), V(1, 0, 0), 180)
+    s.translate(V(0, 0, CHAPTER_TOP_Z))
+    return s
+
+
+_br_fd = _flip_face_down(bezel_ring)
+_bt_fd = _flip_face_down(bezel_ticks)
+_bp_fd = _flip_face_down(bezel_pip12)
+_br_fd.exportStep(os.path.join(HERE, NAME + "-chapter-ring.step"))
+_bt_fd.exportStep(os.path.join(HERE, NAME + "-chapter-ticks.step"))
+_bp_fd.exportStep(os.path.join(HERE, NAME + "-chapter-pip12.step"))
+Part.makeCompound([_br_fd, _bt_fd, _bp_fd]).exportStep(os.path.join(HERE, NAME + "-chapter-multicolor.step"))
 mesh.translate(0, 0, -bb.ZMin)
 mesh.write(os.path.join(HERE, NAME + ".3mf"))
 
@@ -1312,5 +1598,6 @@ def view_mesh(shape):
 data = view_mesh(new)
 data["lid"] = view_mesh(new_lid)
 data["flap"] = view_mesh(new_flap)
+data["bezel"] = view_mesh(bezel_ring)
 json.dump(data, open(os.path.join(os.path.dirname(HERE), "lug-studies", "cad-body.json"), "w"), separators=(",", ":"))
 log("done")
