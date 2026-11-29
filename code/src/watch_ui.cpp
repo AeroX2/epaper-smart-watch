@@ -160,11 +160,7 @@ constexpr int16_t BANK_Y = 188;    // top of the shore band
 constexpr int16_t ROW1_TOP = 194;  // temperature and humidity digits
 constexpr int16_t ROW2_TOP = 212;  // daily step count
 constexpr int16_t READING_GAP = 8;
-constexpr int16_t ICON_GAP = 5;
 constexpr int16_t TWILIGHT_MINUTES = 30;  // each of four dusk / dawn steps
-// The phone does not send sunrise and sunset yet, so they are fixed.
-constexpr int16_t SUNRISE_MINUTES = 6 * 60;
-constexpr int16_t SUNSET_MINUTES = 18 * 60;
 
 constexpr int16_t STARS[][2] = {
     {22, 70},   {16, 100},  {14, 112},  {215, 64},  {224, 96},  {222, 112},
@@ -1148,8 +1144,8 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
 
   // ---- time of day: 0 day, 1-2 light dusk/dawn, 3-4 dark dusk/dawn, 5 night
   const int16_t now = static_cast<int16_t>(model.hour * 60 + model.minute);
-  const int16_t rise = SUNRISE_MINUTES;
-  const int16_t set = SUNSET_MINUTES;
+  const int16_t rise = model.sunrise_minutes;
+  const int16_t set = model.sunset_minutes;
   const int16_t T = TWILIGHT_MINUTES;
   uint8_t step = 0;
   if (now < rise) {
@@ -1313,21 +1309,58 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     snprintf(steps_text, sizeof(steps_text), "--");
   }
   const BitmapFont& reading = WatchAssets::LakeReading18;
-  const int16_t reading_half = static_cast<int16_t>(
-      (reading.glyphs['0' - reading.first_character].height + 1) / 2);
+  const int16_t digit_height =
+      reading.glyphs['0' - reading.first_character].height;
+  // Small drawn symbols in front of each reading, as tall as the digits.
+  const Shade paper_shade = paper ? Shade::Black : Shade::White;
+  constexpr int16_t SYMBOL_W = 9;
+  constexpr int16_t SYMBOL_GAP = 3;
+  const auto thermometer = [&](int16_t left, int16_t top) {
+    const int16_t cx = static_cast<int16_t>(left + SYMBOL_W / 2);
+    canvas_.rect(cx - 2, top, 5, digit_height - 4, paper);
+    canvas_.pixel(cx - 2, top, !paper);
+    canvas_.pixel(cx + 2, top, !paper);
+    canvas_.fillCircle(cx, top + digit_height - 4, 3, paper);
+    canvas_.line(cx, top + 3, cx, top + digit_height - 4, paper);
+  };
+  const auto droplet = [&](int16_t left, int16_t top) {
+    const float cx = static_cast<float>(left) + SYMBOL_W / 2.0f;
+    const float bottom = static_cast<float>(top + digit_height);
+    const Point tip[] = {{cx, static_cast<float>(top)},
+                         {cx - 4.5f, bottom - 5.0f},
+                         {cx + 4.5f, bottom - 5.0f}};
+    canvas_.fillPolygon(tip, 3, paper_shade);
+    canvas_.fillCircle(static_cast<int16_t>(cx), top + digit_height - 5, 4,
+                       paper);
+  };
+  const auto footprints = [&](int16_t left, int16_t top) {
+    // Two shoe prints, the right one a step ahead: sole and heel.
+    const auto print = [&](int16_t x, int16_t y) {
+      canvas_.fillRect(x, y + 1, 3, 5, paper);
+      canvas_.line(x + 1, y, x + 1, y + 6, paper);
+      canvas_.fillRect(x, y + 8, 3, 3, paper);
+    };
+    print(left, static_cast<int16_t>(top + digit_height - 11));
+    print(static_cast<int16_t>(left + 5),
+          static_cast<int16_t>(top + digit_height - 13));
+  };
+
   const int16_t temp_num_w = canvas_.fontTextWidth(reading, temp_num);
   constexpr int16_t DEG_W = 6;  // 1 px gap + 4x4 degree ring + 1 px gap
   const int16_t temp_c_w = canvas_.fontTextWidth(reading, "C");
-  const int16_t temperature_width =
-      static_cast<int16_t>(temp_num_w + DEG_W + temp_c_w);
+  const int16_t temperature_width = static_cast<int16_t>(
+      SYMBOL_W + SYMBOL_GAP + temp_num_w + DEG_W + temp_c_w);
   const int16_t row1_width = static_cast<int16_t>(
-      temperature_width + READING_GAP +
+      temperature_width + READING_GAP + SYMBOL_W + SYMBOL_GAP +
       canvas_.fontTextWidth(reading, humidity));
   const int16_t row1_left = static_cast<int16_t>(120 - row1_width / 2);
   const int16_t row1_y = line_y(reading, ROW1_TOP);
-  canvas_.fontText(reading, temp_num, row1_left, row1_y, paper);
+  thermometer(row1_left, ROW1_TOP);
+  const int16_t temp_left =
+      static_cast<int16_t>(row1_left + SYMBOL_W + SYMBOL_GAP);
+  canvas_.fontText(reading, temp_num, temp_left, row1_y, paper);
   // Crisp 4x4 hollow degree ring aligned to the top of the digits.
-  const int16_t deg_x = static_cast<int16_t>(row1_left + temp_num_w + 1);
+  const int16_t deg_x = static_cast<int16_t>(temp_left + temp_num_w + 1);
   const int16_t deg_y = static_cast<int16_t>(ROW1_TOP);
   canvas_.rect(deg_x, deg_y, 4, 4, paper);
   canvas_.pixel(deg_x, deg_y, !paper);
@@ -1335,49 +1368,22 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   canvas_.pixel(deg_x, deg_y + 3, !paper);
   canvas_.pixel(deg_x + 3, deg_y + 3, !paper);
   canvas_.fontText(reading, "C",
-                   static_cast<int16_t>(row1_left + temp_num_w + DEG_W), row1_y,
-                   paper);
-  canvas_.fontText(reading, humidity,
-                   static_cast<int16_t>(row1_left + temperature_width +
-                                        READING_GAP),
+                   static_cast<int16_t>(temp_left + temp_num_w + DEG_W),
                    row1_y, paper);
-  const int16_t row1_middle = ROW1_TOP + reading_half;
-  if (model.bluetooth_connected) {
-    canvas_.icon(WatchIcon::Bluetooth, row1_left - ICON_GAP - 8, row1_middle,
-                 16, paper);
-  }
-  if (model.weekday_alarm_on || model.weekend_alarm_on ||
-      model.next_alarm_utc != 0) {
-    canvas_.icon(WatchIcon::Alarms, row1_left + row1_width + ICON_GAP + 8,
-                 row1_middle, 16, paper);
-  }
+  const int16_t humidity_left =
+      static_cast<int16_t>(row1_left + temperature_width + READING_GAP);
+  droplet(humidity_left, ROW1_TOP);
+  canvas_.fontText(reading, humidity,
+                   static_cast<int16_t>(humidity_left + SYMBOL_W + SYMBOL_GAP),
+                   row1_y, paper);
 
-  canvas_.centeredFontText(reading, steps_text, 120, line_y(reading, ROW2_TOP),
-                           paper);
-  const int16_t row2_middle = ROW2_TOP + reading_half;
-  const int16_t half = static_cast<int16_t>(
-      canvas_.fontTextWidth(reading, steps_text) / 2 + ICON_GAP + 8);
-  if (model.notification_count > 0) {
-    canvas_.icon(WatchIcon::Notifications, 120 - half, row2_middle, 16,
-                 paper);
-  }
-  const bool silenced = model.phone_dnd || model.quiet_mode;
-  if (silenced) {
-    // Crescent moon: phone DND/silent or watch quiet mode is active.
-    const int16_t cx = 120 + half;
-    const int16_t cy = row2_middle;
-    canvas_.fillCircle(cx, cy, 5, paper);
-    canvas_.fillCircle(cx + 3, cy - 2, 4, !paper);
-  } else if (model.vibration_on) {
-    // No vibration icon in the asset set yet: a phone with shake marks.
-    const int16_t cx = 120 + half;
-    const int16_t cy = row2_middle;
-    canvas_.rect(cx - 3, cy - 6, 7, 12, paper);
-    canvas_.line(cx - 6, cy - 3, cx - 6, cy + 3, paper);
-    canvas_.line(cx + 6, cy - 3, cx + 6, cy + 3, paper);
-    canvas_.line(cx - 8, cy - 1, cx - 8, cy + 1, paper);
-    canvas_.line(cx + 8, cy - 1, cx + 8, cy + 1, paper);
-  }
+  const int16_t row2_width = static_cast<int16_t>(
+      SYMBOL_W + SYMBOL_GAP + canvas_.fontTextWidth(reading, steps_text));
+  const int16_t row2_left = static_cast<int16_t>(120 - row2_width / 2);
+  footprints(row2_left, ROW2_TOP);
+  canvas_.fontText(reading, steps_text,
+                   static_cast<int16_t>(row2_left + SYMBOL_W + SYMBOL_GAP),
+                   line_y(reading, ROW2_TOP), paper);
 
   // ---- battery, date, time, next event
   const int16_t bx = 120 - BATTERY_WIDTH / 2;
@@ -1397,6 +1403,12 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
                            100),
       BATTERY_HEIGHT - 4, ink);
   canvas_.fillRect(bx + BATTERY_WIDTH, by + 4, 2, BATTERY_HEIGHT - 8, ink);
+  if (model.bluetooth_connected) {
+    // Phone connected: the Bluetooth rune left of the battery, mirroring
+    // the charging bolt on its right.
+    canvas_.icon(WatchIcon::Bluetooth, bx - 11, by + BATTERY_HEIGHT / 2, 16,
+                 ink);
+  }
   if (model.charging) {
     // A lightning bolt just right of the battery's tip.
     using Point = MonochromeCanvas::PolygonPoint;
