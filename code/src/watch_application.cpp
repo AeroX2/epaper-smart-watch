@@ -441,6 +441,11 @@ void WatchApplication::writePowerLog(uint8_t type) {
     r.idle_ms = watchdog_.hangLr();
     r.awake_ms = watchdog_.watchdogResetsInARow();
     r.renders = watchdog_.lastBootStage();  // where a hung start-up stopped
+    // The stage the recorded hang was in (99 = running), +0x100 if the
+    // previous reset came while in Stop mode (the hang monitor cannot see
+    // those).
+    r.blocks_seen = static_cast<uint16_t>(watchdog_.hangStage() |
+                                          (power_.stopFault() ? 0x100U : 0U));
     // The system clock at start: source (0 MSI, 1 HSI16, 2 HSE, 3 PLL) +
     // 0x10 if it had to be set up again, MHz before, MHz now.
     r.ble_rx = static_cast<uint16_t>(boot_clock_source_ |
@@ -1883,13 +1888,19 @@ void WatchApplication::setup() {
   power_.begin(rtc_, watchdog_.resetByWatchdog(), Serial);
   power_.setWakeVeto(sleepVeto);
   uint8_t stored_sleep_mode = 0;
-  if (config_.loadPowerMode(stored_sleep_mode)) {
+  // Safe mode (a crash loop on battery) keeps the default deep sleep
+  // setting: setting 2 is experimental.
+  if (!watchdog_.safeMode() && config_.loadPowerMode(stored_sleep_mode)) {
     power_.setMode(static_cast<DeepSleepMode>(stored_sleep_mode));
   }
   WatchWatchdog::bootStage(9);
-  power_log_.begin(flash_, Serial);
-  climate_log_.begin(flash_, Serial);
-  writePowerLog(PowerLogRecord::TYPE_BOOT);
+  // Safe mode leaves the logs closed: their start-up scan is where the
+  // crash loop of 2026-12-01 hung (cause not found).
+  if (!watchdog_.safeMode()) {
+    power_log_.begin(flash_, Serial);
+    climate_log_.begin(flash_, Serial);
+    writePowerLog(PowerLogRecord::TYPE_BOOT);
+  }
   printHelp();
   updateUiSensors();
   WatchWatchdog::feed();

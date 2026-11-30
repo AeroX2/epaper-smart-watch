@@ -432,12 +432,19 @@ stays as a safety net.
 
 A firmware that hangs on every boot never reaches its console, so it cannot be asked for USB DFU,
 and with a battery connected there is no way to reset it by hand. `WatchWatchdog::begin()` counts
-watchdog resets in a row in RTC backup register 14. On the third it requests the resident
-bootloader's USB DFU mode instead of starting the application again. The count is cleared once the
-firmware has stayed up for 60 s, and by any other kind of reset. The boot log prints it:
+watchdog resets in a row in RTC backup register 14. From the third on, with USB power present, it
+requests the resident bootloader's USB DFU mode instead of starting the application again. On
+battery DFU is no use (and the display keeps showing whatever it last held), so the application
+starts in safe mode instead: Bluetooth stays off, the stored deep sleep setting is ignored (setting
+1) and the power and climate logs are not opened. The count is cleared once the firmware has stayed
+up for 60 s, and by any other kind of reset. The boot log prints it:
 `[WARN] Watchdog resets in a row: 2 (USB DFU at 3)`. The check runs at the very start of `setup()`;
 a crash before that is not caught. The resident bootloader has no timeout, so a watch that lands
-there on battery stays in DFU until it is updated, reset or flat.
+there stays in DFU until it is updated, reset or flat.
+
+The hang monitor also stores the start-up stage it caught the hang in (99 once running). Boot
+records in the power log carry it in `blocks_seen`, plus 0x100 when the previous reset came during
+Stop mode, where the hang monitor cannot run.
 
 ## External flash storage
 

@@ -24,7 +24,8 @@ class WatchWatchdog {
   // A firmware that hangs on every boot never reaches its console, so it
   // cannot be asked to enter USB DFU. After this many watchdog resets in a
   // row, begin() requests the resident bootloader's DFU mode instead of
-  // starting the application again.
+  // starting the application again if USB power is present; on battery it
+  // starts the application in safe mode (safeMode()) instead.
   static constexpr uint8_t CRASH_LOOP_RESETS = 3;
   // The run of watchdog resets ends once the firmware has stayed up this long.
   static constexpr uint32_t HEALTHY_AFTER_MS = 60000;
@@ -48,6 +49,11 @@ class WatchWatchdog {
   // Call from the main loop; clears the crash-loop count once healthy.
   void service();
   uint8_t watchdogResetsInARow() const { return resets_in_a_row_; }
+  // Crash loop on battery: start without the optional parts (see setup()).
+  bool safeMode() const { return safe_mode_; }
+  // The start-up stage the recorded hang happened in, BOOT_STAGE_DONE if it
+  // was after start-up, 0 if unknown or none.
+  uint8_t hangStage() const { return hang_stage_; }
 
   bool resetByWatchdog() const { return reset_by_watchdog_; }
   // Where the firmware was stuck before the last watchdog reset, if the hang
@@ -64,6 +70,8 @@ class WatchWatchdog {
   // stops in Stop mode and never wakes the watch from it.
   static constexpr uint32_t HANG_RECORD_MS = 14000;
   void startHangMonitor();
+  void printHangStage(Print& out) const;
+  static bool usbPowerPresent();
 
   bool reset_by_watchdog_ = false;
   uint8_t resets_in_a_row_ = 0;
@@ -71,6 +79,8 @@ class WatchWatchdog {
   uint32_t hang_pc_ = 0;
   uint32_t hang_lr_ = 0;
   uint8_t last_boot_stage_ = 0;
+  uint8_t hang_stage_ = 0;
+  bool safe_mode_ = false;
   uint32_t stale_hang_pc_ = 0;  // the registers as found, magic or not
   uint32_t stale_hang_lr_ = 0;
 };

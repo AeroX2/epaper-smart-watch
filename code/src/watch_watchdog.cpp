@@ -16,7 +16,10 @@ constexpr uint32_t BOOT_STAGE_MAGIC = 0xB0070000UL;
 #define WATCH_HANG_MAGIC_REGISTER (RTC->BKP16R)
 #define WATCH_HANG_PC_REGISTER (RTC->BKP17R)
 #define WATCH_HANG_LR_REGISTER (RTC->BKP18R)
-constexpr uint32_t HANG_MAGIC = 0x48414E47UL;  // "HANG"
+// "HAN" + the start-up stage the hang happened in (BOOT_STAGE_DONE once
+// running). Older firmware wrote "HANG", read here as stage 'G' (71).
+constexpr uint32_t HANG_MAGIC = 0x48414E00UL;
+constexpr uint32_t HANG_MAGIC_MASK = 0xFFFFFF00UL;
 constexpr uint32_t CRASH_MAGIC = 0x43520000UL;  // "CR"
 constexpr uint32_t CRASH_MAGIC_MASK = 0xFFFF0000UL;
 // Same value as watch_dfu.cpp and the resident bootloader.
@@ -88,7 +91,10 @@ void watchHangTick(const uint32_t* frame) {
   LL_PWR_EnableBkUpAccess();
   WATCH_HANG_PC_REGISTER = frame[6];
   WATCH_HANG_LR_REGISTER = frame[5];
-  WATCH_HANG_MAGIC_REGISTER = HANG_MAGIC;
+  const uint32_t stage = WATCH_BOOT_STAGE_REGISTER;
+  WATCH_HANG_MAGIC_REGISTER =
+      HANG_MAGIC | ((stage & 0xFFFF0000UL) == BOOT_STAGE_MAGIC ? stage & 0xFFU
+                                                                : 0U);
 }
 
 __attribute__((naked)) void LPTIM1_IRQHandler(void) {
@@ -149,7 +155,10 @@ void WatchWatchdog::begin() {
   resets_in_a_row_ = static_cast<uint8_t>(resets);
   WATCH_CRASH_REGISTER = CRASH_MAGIC | resets;
 #ifdef WATCH_HAS_RESIDENT_DFU
-  if (resets >= CRASH_LOOP_RESETS) {
+  // USB DFU is only any use with a computer attached. On battery a watch
+  // in DFU just sits there showing whatever the display last held (it was
+  // found like that on 2026-12-01), so start in safe mode instead.
+  if (resets >= CRASH_LOOP_RESETS && usbPowerPresent()) {
     // Start counting afresh after the update; keep the hang location, which
     // the next application boot can no longer print as a watchdog reset.
     WATCH_CRASH_REGISTER = CRASH_MAGIC;
@@ -161,7 +170,9 @@ void WatchWatchdog::begin() {
   }
 #endif
 
-  if (WATCH_HANG_MAGIC_REGISTER == HANG_MAGIC) {
+  safe_mode_ = resets >= CRASH_LOOP_RESETS;
+  if ((WATCH_HANG_MAGIC_REGISTER & HANG_MAGIC_MASK) == HANG_MAGIC) {
+    hang_stage_ = static_cast<uint8_t>(WATCH_HANG_MAGIC_REGISTER & 0xFFU);
     // Also kept when this boot did not follow the watchdog reset itself:
     // after three resets in a row the watch goes to USB DFU, and the boot
     // after a reflash is the first chance to report where it hung.
@@ -208,6 +219,30 @@ uint32_t WatchWatchdog::bootStageMs(uint8_t stage) {
   return stage < 16 ? boot_stage_ms[stage] : 0;
 }
 
+void WatchWatchdog::printHangStage(Print& out) const {
+  if (hang_stage_ == BOOT_STAGE_DONE) {
+    out.println(F(" (running)"));
+  } else if (hang_stage_ != 0) {
+    out.print(F(" (start-up stage "));
+    out.print(hang_stage_);
+    out.println(F(")"));
+  } else {
+    out.println();
+  }
+}
+
+// The VDDUSB monitor, as setup() reads it; WatchPower has not started yet.
+bool WatchWatchdog::usbPowerPresent() {
+  PWR->CR2 |= PWR_CR2_PVME1;
+  for (uint8_t i = 0; i < 50; ++i) {
+    delayMicroseconds(100);
+    if ((PWR->SR2 & PWR_SR2_PVMO1) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void WatchWatchdog::feed() {
   IWatchdog.reload();
   ++feed_count;
@@ -244,7 +279,8 @@ void WatchWatchdog::printStatus(Print& out) const {
       out.print(F("[WARN] It was stuck at PC=0x"));
       out.print(hang_pc_, HEX);
       out.print(F(" LR=0x"));
-      out.println(hang_lr_, HEX);
+      out.print(hang_lr_, HEX);
+      printHangStage(out);
     } else {
       out.println(F("[WARN] The hang monitor recorded no location."));
     }
@@ -257,7 +293,12 @@ void WatchWatchdog::printStatus(Print& out) const {
     out.print(F("[WARN] A hang was recorded before an earlier reset: PC=0x"));
     out.print(hang_pc_, HEX);
     out.print(F(" LR=0x"));
-    out.println(hang_lr_, HEX);
+    out.print(hang_lr_, HEX);
+    printHangStage(out);
+  }
+  if (safe_mode_) {
+    out.println(F("[WARN] Safe mode: crash loop on battery. Bluetooth off, "
+                  "power/climate logs not opened, deep sleep setting 1."));
   }
   if (last_boot_stage_ != 0) {
     out.print(F("[WARN] The previous start-up stopped at stage "));

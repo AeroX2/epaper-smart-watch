@@ -78,6 +78,9 @@ class WatchPower {
   uint8_t takeEvents();
 
   void setMode(DeepSleepMode mode) { mode_ = mode; }
+  // The previous reset happened inside Stop mode (deep sleep is off for this
+  // boot).
+  bool stopFault() const { return stop_fault_; }
   DeepSleepMode mode() const { return mode_; }
 
   // Keeps the watch out of Stop for hold_ms from now (button or console

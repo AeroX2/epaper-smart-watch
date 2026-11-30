@@ -127,8 +127,14 @@ def summarise(rows: list[dict[str, int]]) -> None:
         if b["stop_ms"]:
             when = (local_time(b["local_epoch"]).strftime("%Y-%m-%d %H:%M")
                     if b["local_epoch"] else f"#{b['seq']}")
+            stage = b["blocks_seen"] & 0xFF
+            where = ("while running" if stage == 99 else
+                     f"in start-up stage {stage}" if stage else "stage unknown")
             print(f"  boot {when}: hang recorded at PC=0x{b['stop_ms']:08X} "
-                  f"LR=0x{b['idle_ms']:08X}, watchdog resets in a row: {b['awake_ms']}")
+                  f"LR=0x{b['idle_ms']:08X} ({where}), "
+                  f"watchdog resets in a row: {b['awake_ms']}")
+        if b["blocks_seen"] & 0x100:
+            print(f"  boot #{b['seq']}: the previous reset came during Stop mode")
     if not intervals:
         return
     first = next((r for r in rows if r["local_epoch"]), None)
