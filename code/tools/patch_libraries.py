@@ -33,6 +33,15 @@
    PEER_ENCRYPTION::NO_ENCRYPTION, and disconnect() always clears local peer
    and CCCD state regardless of HCI.disconnect()'s return code.
 
+5. Sending on a stalled link. The application checks aclBufferFree() before
+   its own sends, but the library also sends from inside poll(): ATT read and
+   write responses, MTU replies, pairing. With the controller's buffers full
+   those spun in sendAclPkt() until the link's supervision timeout produced a
+   disconnect, and Android uses up to 20 s: the watchdog reset the watch
+   first (power log, 2026-12-01: PC in HCIClass::poll() called from
+   sendAclPkt()). The wait now gives up after 2 s and drops the packet; the
+   phone retries or drops the link. aclWaitTimeouts() counts the drops.
+
 The library lives in .pio/libdeps (not in git), so the fixes are applied there
 before each build. It is idempotent and fails the build if the library text
 is not what it expects, for example after a version change.
@@ -76,11 +85,28 @@ EDITS = {
                  "if(connectionHandle==0xFFFF){", 2),
                 ("    L2CAPSignaling.removeConnection(disconnComplete->handle, disconnComplete->reason);\n",
                  "    L2CAPSignaling.removeConnection(disconnComplete->handle, disconnComplete->reason);\n"
-                 "    _pendingPkt = 0;  // patch_libraries.py: the controller freed them\n", 1)],
+                 "    _pendingPkt = 0;  // patch_libraries.py: the controller freed them\n", 1),
+                # See 5. in the docstring.
+                ("  while (_pendingPkt >= _maxPkt) {\n"
+                 "    poll();\n"
+                 "  }\n",
+                 "  // patch_libraries.py: give up rather than wait for ever.\n"
+                 "  for (unsigned long start = millis(); _pendingPkt >= _maxPkt;) {\n"
+                 "    if (millis() - start >= 2000UL) {\n"
+                 "      ++_aclWaitTimeouts;\n"
+                 "      return -1;\n"
+                 "    }\n"
+                 "    poll();\n"
+                 "  }\n", 1)],
     "HCI.h": [("  virtual int sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data);\n",
                "  virtual int sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data);\n"
                "  // patch_libraries.py: sendAclPkt() would not have to wait.\n"
-               "  bool aclBufferFree() const { return _pendingPkt < _maxPkt; }\n", 1)],
+               "  bool aclBufferFree() const { return _pendingPkt < _maxPkt; }\n", 1),
+              ("  bool aclBufferFree() const { return _pendingPkt < _maxPkt; }\n",
+               "  bool aclBufferFree() const { return _pendingPkt < _maxPkt; }\n"
+               "  // patch_libraries.py: sends dropped after waiting 2 s for a buffer.\n"
+               "  unsigned long aclWaitTimeouts() const { return _aclWaitTimeouts; }\n"
+               "  unsigned long _aclWaitTimeouts = 0;\n", 1)],
     # A previous ACL packet not taken by CPU2 made every send spin for 10 s,
     # long enough (twice) for the 20 s watchdog. Give up after 250 ms instead;
     # the application restarts Bluetooth if CPU2 stays silent.
