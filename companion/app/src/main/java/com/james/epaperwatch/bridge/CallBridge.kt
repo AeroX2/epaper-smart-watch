@@ -64,6 +64,12 @@ object CallBridge {
         if (key !in activeKeys) end()
     }
 
+    /** Listener disconnected: drop any tracked ringing notification. */
+    fun clear() {
+        ringing = null
+        caller = ""
+    }
+
     /** Re-announce a call that is still ringing when a session (re)starts. */
     fun sessionMessage(): OutMessage? = if (ringing != null) Out.callRing(caller) else null
 
@@ -94,8 +100,9 @@ object CallBridge {
             val title = a.title?.toString() ?: return@firstOrNull false
             DECLINE.containsMatchIn(title)
         } ?: return false
+        val intent = action.actionIntent ?: return false
         return try {
-            action.actionIntent.send()
+            intent.send()
             true
         } catch (e: PendingIntent.CanceledException) {
             false

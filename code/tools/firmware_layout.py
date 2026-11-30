@@ -8,7 +8,7 @@ import struct
 
 def section_address(path: pathlib.Path, wanted_name: str) -> tuple[int, bytes]:
     image = path.read_bytes()
-    if image[:4] != b"\x7fELF" or image[4] != 1 or image[5] != 1:
+    if len(image) < 52 or image[:4] != b"\x7fELF" or image[4] != 1 or image[5] != 1:
         raise ValueError(f"{path} is not a 32-bit little-endian ELF file")
     section_offset = struct.unpack_from("<I", image, 0x20)[0]
     section_entry_size, section_count, names_index = struct.unpack_from(

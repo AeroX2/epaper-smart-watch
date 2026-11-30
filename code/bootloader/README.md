@@ -22,15 +22,15 @@ The watch application receives a new firmware image over BLE, stores it in the
 external flash (U4, XT25F32F) and resets. The bootloader copies it into the
 application slot. The layout, header and rules are the shared contract in
 [`../EXTERNAL_FLASH.md`](../EXTERNAL_FLASH.md); the implementation is
-`src/staged_update.cpp` with the header checks in `include/ota_format.h`.
+`src/staged_update.cpp` with the header checks in `../include/ota_format.h`.
 
 What the bootloader does when it finds a header with the right magic, format
 and header CRC, `ready` set, `result` still erased and a size of 8...761856
 bytes:
 
-1. Reads the staged image back and checks its CRC-32 and vector table. If
-   either is wrong it writes `result` 2 or 3 and boots the existing
-   application, which has not been touched.
+1. Checks the staged image's CRC-32, reset vector and linker-written application
+   address before erasing internal flash. On failure it writes result 2 or 3
+   and boots the existing application.
 2. Erases the internal pages the image covers, programs it and verifies the
    CRC-32 of the internal copy. A flash error or mismatch is retried once. The
    first page (vector table) is erased first and programmed last, so a

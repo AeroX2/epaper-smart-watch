@@ -69,6 +69,7 @@ TwoWire& I2cBus::wire() {
 Bma400::Bma400(I2cBus& bus) : bus_(bus) {}
 
 bool Bma400::begin() {
+  bus_.recoverIfStormed();
   for (const uint8_t candidate : {uint8_t{BMA400_I2C_ADDRESS_DEFAULT},
                                   uint8_t{BMA400_I2C_ADDRESS_SECONDARY}}) {
     if (device_.beginI2C(candidate, bus_.wire()) == BMA400_OK) {
@@ -92,6 +93,7 @@ bool Bma400::read(AccelReading& reading) {
   if (address_ == 0) {
     return false;
   }
+  bus_.recoverIfStormed();
 
   float temperature = NAN;
   if (device_.getSensorData() != BMA400_OK ||
@@ -110,6 +112,7 @@ bool Bma400::configureActivityInterrupts() {
   if (address_ == 0) {
     return false;
   }
+  bus_.recoverIfStormed();
   // The step counter runs whenever its enable bit is set; mapping it to a
   // pin would only wake the MCU on every single step.
   bma400_step_int_conf step_config{};
@@ -128,6 +131,7 @@ bool Bma400::configureGestures() {
   if (address_ == 0) {
     return false;
   }
+  bus_.recoverIfStormed();
   bma400_tap_conf tap{};
   tap.axes_sel = BMA400_TAP_Z_AXIS_EN;           // a tap on the watch face
   tap.sensitivity = BMA400_TAP_SENSITIVITY_1;    // 0 most sensitive, 7 least
@@ -148,14 +152,21 @@ bool Bma400::configureGestures() {
 
 bool Bma400::readInterruptStatus(uint16_t& status) {
   status = 0;
-  return address_ != 0 && device_.getInterruptStatus(&status) == BMA400_OK;
+  if (address_ == 0) {
+    return false;
+  }
+  bus_.recoverIfStormed();
+  return device_.getInterruptStatus(&status) == BMA400_OK;
 }
 
 bool Bma400::readStepCount(uint32_t& count, uint8_t& activity_type) {
   count = 0;
   activity_type = 0;
-  return address_ != 0 &&
-         device_.getStepCount(&count, &activity_type) == BMA400_OK;
+  if (address_ == 0) {
+    return false;
+  }
+  bus_.recoverIfStormed();
+  return device_.getStepCount(&count, &activity_type) == BMA400_OK;
 }
 
 uint8_t Bma400::address() const {
@@ -169,6 +180,7 @@ uint8_t Bma400::chipId() const {
 Bme280::Bme280(I2cBus& bus) : bus_(bus) {}
 
 bool Bme280::begin() {
+  bus_.recoverIfStormed();
   for (const uint8_t candidate : {uint8_t{0x76}, uint8_t{0x77}}) {
     if (device_.begin(candidate, &bus_.wire())) {
       address_ = candidate;
@@ -200,6 +212,7 @@ bool Bme280::read(EnvironmentReading& reading) {
   if (address_ == 0) {
     return false;
   }
+  bus_.recoverIfStormed();
 
   if (!device_.takeForcedMeasurement()) {
     return false;
@@ -259,27 +272,45 @@ bool Max17048::writeRegister(uint8_t reg, uint16_t value) {
 
 bool Max17048::begin() {
   ready_ = false;
+  version_ = 0;
   uint16_t version = 0;
   if (!readRegister(MAX1704X_VERSION_REG, version) || version == 0x0000 ||
       version == 0xFFFF) {
     return false;
   }
+  version_ = version;
+  ready_ = true;
   // The gauge is not reset: it keeps tracking the cell across firmware
-  // restarts. After a real power-up it sets the reset indicator (status high
-  // byte, bit 0), which only needs clearing.
-  uint16_t status = 0;
-  if (readRegister(MAX1704X_STATUS_REG, status) &&
-      (status & 0x0100U) != 0) {
-    writeRegister(MAX1704X_STATUS_REG, status & ~0x0100U);
-  }
+  // restarts. Clear any latched alert/reset flags and CONFIG.ALRT so the
+  // open-drain ALRT pin is released.
+  (void)clearAlert();
   // HIBRT = 0xFFFF keeps the gauge in hibernate mode permanently: it samples
   // every 45 s instead of every 250 ms, which suits a load of well under
   // C/100 and cuts its supply current from about 23 uA to about 4 uA. With
   // the default thresholds every e-paper refresh (a >60 mV dip) would kick it
   // back to active mode for six minutes.
   hibernate_set_ = writeRegister(MAX1704X_HIBRT_REG, 0xFFFF);
-  ready_ = true;
   return true;
+}
+
+bool Max17048::clearAlert() {
+  if (!ready_) {
+    return false;
+  }
+  bool ok = true;
+  uint16_t status = 0;
+  if (!readRegister(MAX1704X_STATUS_REG, status)) {
+    ok = false;
+  } else if ((status & 0x3F00U) != 0) {
+    ok = writeRegister(MAX1704X_STATUS_REG, status & ~0x3F00U);
+  }
+  uint16_t config = 0;
+  if (!readRegister(MAX1704X_CONFIG_REG, config)) {
+    ok = false;
+  } else if ((config & 0x0020U) != 0) {
+    ok = writeRegister(MAX1704X_CONFIG_REG, config & ~0x0020U) && ok;
+  }
+  return ok;
 }
 
 bool Max17048::read(BatteryReading& reading) {
@@ -290,13 +321,13 @@ bool Max17048::read(BatteryReading& reading) {
   if (!ready_ || !readRegister(MAX1704X_VCELL_REG, vcell) ||
       !readRegister(MAX1704X_SOC_REG, soc) ||
       !readRegister(MAX1704X_CRATE_REG, crate) ||
-      !readRegister(MAX1704X_VERSION_REG, reading.version) ||
       !readRegister(MAX1704X_STATUS_REG, status)) {
     return false;
   }
   reading.voltage_v = vcell * 78.125F / 1000000.0F;
   reading.state_of_charge_percent = soc / 256.0F;
   reading.rate_percent_per_hour = static_cast<int16_t>(crate) * 0.208F;
+  reading.version = version_;
   reading.status = (status >> 8) & 0x7F;
   return true;
 }

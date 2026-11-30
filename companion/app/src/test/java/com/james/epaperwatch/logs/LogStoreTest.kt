@@ -3,6 +3,7 @@ package com.james.epaperwatch.logs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -58,5 +59,18 @@ class LogStoreTest {
         store.append(LogKind.POWER, listOf(record(1, 64)))
         store.clear(LogKind.POWER)
         assertEquals(0, store.count(LogKind.POWER))
+    }
+
+    @Test fun metadataRevisionFollowsWritesAndDeletesAcrossStoreInstances() {
+        val writer = LogStore(folder.root)
+        val reader = LogStore(folder.root)
+        val initial = LogStore.revision
+        writer.append(LogKind.CLIMATE, listOf(record(1)))
+        val appended = LogStore.revision
+        assertTrue(appended > initial)
+        assertEquals(1, reader.count(LogKind.CLIMATE))
+        assertEquals(appended, LogStore.revision)
+        reader.clear(LogKind.CLIMATE)
+        assertTrue(LogStore.revision > appended)
     }
 }

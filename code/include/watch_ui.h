@@ -145,8 +145,8 @@ struct WatchUiModel {
   uint16_t camera_number = 0;
   uint8_t camera_timer_seconds = 0;  // 0, 3 or 10; chosen on the watch
 
-  // Where the Next and Previous buttons are (ButtonCorner: 0 top-left,
-  // 1 top-right, 2 bottom-left, 3 bottom-right), for on-screen hints.
+  // Where each button role sits (ButtonCorner: 0 top-left, 1 top-right,
+  // 2 bottom-left, 3 bottom-right), for on-screen corner hints.
   uint8_t next_corner = 3;
   uint8_t previous_corner = 1;
   uint8_t home_corner = 0;
@@ -237,7 +237,8 @@ class WatchUi {
   // Index (newest first) of the notification shown on the Messages card.
   uint8_t notificationIndex() const;
   void clampNotificationIndex(uint8_t count);
-  void setNotificationIndex(uint8_t index);
+  // Returns true if the open Messages card needs repainting.
+  bool storeNotification(WatchUiModel& model, const WatchNotification& item);
   const uint8_t* framebuffer() const;
   static constexpr size_t framebufferStride() {
     return MonochromeCanvas::STRIDE;
@@ -260,9 +261,6 @@ class WatchUi {
   void drawNotification(const WatchNotification& notification,
                         int16_t bottom, const char* counter = nullptr);
   void drawOta(const WatchUiModel& model);
-  void drawWrappedText(const BitmapFont& font, const char* text,
-                       int16_t center_x, int16_t y, int16_t max_width,
-                       uint8_t max_lines, int16_t line_height);
 
   // "Shore" theme pieces shared by the apps (see the design canvas).
   // Text helpers place text by the row where its capitals start.
@@ -273,6 +271,7 @@ class WatchUi {
   void rightTextAt(const BitmapFont& font, const char* value, int16_t right,
                    int16_t cap_top, bool black = true);
   void drawTitle(const char* title);
+  void drawCornerHint(const char* text, uint8_t corner, bool black = true);
   // Progress round the rim, clockwise from the top; permille 0-1000.
   void drawRim(uint16_t permille);
   void drawPill(int16_t x, int16_t y, int16_t width, int16_t height,

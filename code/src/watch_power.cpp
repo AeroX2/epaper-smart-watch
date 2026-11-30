@@ -10,6 +10,7 @@
 #include "stm32yyxx_ll_pwr.h"
 #include "stm32yyxx_ll_rcc.h"
 #include "watch_rtc.h"
+#include "watch_watchdog.h"
 
 extern __IO uint32_t uwTick;
 
@@ -29,6 +30,7 @@ constexpr uint32_t STOP_MARKER_MAGIC = 0x570BD0E5UL;
 // The RTC alarm has a resolution of 1/256 s; never enter Stop for an alarm
 // that is this close, it may already have been served.
 constexpr uint32_t ALARM_MARGIN_MS = 12;
+constexpr uint32_t RTC_TICK_MS = 4;  // 1/256 s rounded up
 
 bool debuggerAttached() {
   return (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk) != 0;
@@ -41,6 +43,13 @@ bool rtcWakeArmed() {
          LL_EXTI_IsEnabledIT_0_31(LL_EXTI_LINE_17) != 0 &&
          LL_EXTI_IsEnabledRisingTrig_0_31(LL_EXTI_LINE_17) != 0 &&
          NVIC_GetEnableIRQ(RTC_Alarm_IRQn) != 0;
+}
+
+void disarmRtcWake() {
+  if ((RTC->CR & RTC_CR_ALRAE) != 0) {
+    HAL_PWR_EnableBkUpAccess();
+    STM32RTC::getInstance().disableAlarm();
+  }
 }
 
 bool lockRccSemaphore() {
@@ -101,6 +110,7 @@ void WatchPower::begin(WatchRtc& rtc, bool reset_by_watchdog, Print& out) {
   instance_ = this;
   reset_by_watchdog_ = reset_by_watchdog;
   boot_ms_ = millis();
+  boot_grace_done_ = false;
   window_started_ms_ = boot_ms_;
   LowPower.begin();
 
@@ -206,8 +216,12 @@ uint16_t WatchPower::blockers(bool radio_on, uint8_t busy) const {
     blocks |= SLEEP_BLOCK_USB;
   }
   const uint32_t now = millis();
-  if (now - boot_ms_ < BOOT_GRACE_MS) {
-    blocks |= SLEEP_BLOCK_BOOT_GRACE;
+  if (!boot_grace_done_) {
+    if (now - boot_ms_ >= BOOT_GRACE_MS) {
+      boot_grace_done_ = true;
+    } else {
+      blocks |= SLEEP_BLOCK_BOOT_GRACE;
+    }
   }
   if (hold_active_ && static_cast<int32_t>(hold_until_ms_ - now) > 0) {
     blocks |= SLEEP_BLOCK_ACTIVITY;
@@ -276,6 +290,7 @@ WatchPower::StopResult WatchPower::enterStop(uint32_t ms) {
   __disable_irq();
   if (pending_events_ != WATCH_WAKE_NONE || (veto_ != nullptr && veto_())) {
     __enable_irq();
+    disarmRtcWake();
     return StopResult::Abandoned;  // work arrived: back to the loop
   }
   // If the alarm has already been served nothing would end the Stop. Use
@@ -285,11 +300,13 @@ WatchPower::StopResult WatchPower::enterStop(uint32_t ms) {
   if (now_ms == 0 || now_ms + ALARM_MARGIN_MS >= target_ms ||
       !rtcWakeArmed()) {
     __enable_irq();
+    disarmRtcWake();
     return StopResult::Unavailable;
   }
 
   if (!lockRccSemaphore()) {
     __enable_irq();
+    disarmRtcWake();
     return StopResult::Unavailable;
   }
   bool to_hsi = true;
@@ -348,15 +365,40 @@ WatchPower::StopResult WatchPower::enterStop(uint32_t ms) {
     stop_fault_ = true;
   }
   WATCH_STOP_MARKER_REGISTER = 0;
-  HAL_ResumeTick();
-  __enable_irq();
-
+  // sleep() corrects millis() before dispatching the wake interrupt.
   ++stop_entries_;
   if (system_stopped) {
     ++stop_system_;
   }
   ++wake_cause_[cause];
   return StopResult::Slept;
+}
+
+// On success leave interrupts masked until sleep() restores the timebase.
+bool WatchPower::enterIdle(uint32_t ms) {
+  uint64_t target_ms = 0;
+  const bool armed = armRtcWake(ms, target_ms);
+  __disable_irq();
+  if (pending_events_ != WATCH_WAKE_NONE || (veto_ != nullptr && veto_())) {
+    __enable_irq();
+    if (armed) {
+      disarmRtcWake();
+    }
+    return false;
+  }
+  if (armed && rtc_->milliseconds() + RTC_TICK_MS < target_ms &&
+      rtcWakeArmed()) {
+    HAL_SuspendTick();
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk;
+  }
+  // Pause the LPTIM1 hang monitor across this short Sleep (<= IDLE_MAX_MS =
+  // 1 s, well inside the 20 s IWDG) so it does not wake the CPU every 131 ms.
+  WatchWatchdog::pauseHangMonitor();
+  // At an expired deadline or without an RTC alarm, SysTick wakes us
+  // within one tick. A pending button/RTC interrupt also ends WFI.
+  HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);
+  WatchWatchdog::resumeHangMonitor();
+  return true;
 }
 
 void WatchPower::totals(Totals& out) const {
@@ -406,6 +448,9 @@ void WatchPower::sleep(uint32_t maximum_ms, bool radio_on, uint8_t busy) {
   if (pending_events_ != WATCH_WAKE_NONE) {
     return;
   }
+  if (!boot_grace_done_ && millis() - boot_ms_ >= BOOT_GRACE_MS) {
+    boot_grace_done_ = true;
+  }
   if (hold_active_ &&
       static_cast<int32_t>(hold_until_ms_ - millis()) <= 0) {
     hold_active_ = false;
@@ -436,14 +481,9 @@ void WatchPower::sleep(uint32_t maximum_ms, bool radio_on, uint8_t busy) {
     }
   }
   if (!slept) {
-    if (veto_ != nullptr && veto_()) {
+    if (!enterIdle(maximum_ms < IDLE_MAX_MS ? maximum_ms : IDLE_MAX_MS)) {
       return;
     }
-    // Ordinary Sleep mode at the full clock: SysTick is suspended, the main
-    // regulator and every clock stay on, so USB CDC, PWM and tones keep
-    // working. (STM32LowPower::sleep() would drop to the 2 MHz MSI, which
-    // breaks native USB.)
-    LowPower.idle(maximum_ms < IDLE_MAX_MS ? maximum_ms : IDLE_MAX_MS);
     ++idle_entries_;
   }
 
@@ -454,10 +494,17 @@ void WatchPower::sleep(uint32_t maximum_ms, bool radio_on, uint8_t busy) {
   const uint32_t rtc_elapsed =
       rtc_elapsed_64 > UINT32_MAX ? UINT32_MAX
                                   : static_cast<uint32_t>(rtc_elapsed_64);
-  const uint32_t active_tick_elapsed = tick_after - tick_before;
-  if (rtc_elapsed > active_tick_elapsed) {
-    uwTick += rtc_elapsed - active_tick_elapsed;
+  if ((SysTick->CTRL & SysTick_CTRL_TICKINT_Msk) == 0) {
+    const uint32_t active_tick_elapsed = tick_after - tick_before;
+    if (rtc_elapsed > active_tick_elapsed) {
+      uwTick += rtc_elapsed - active_tick_elapsed;
+    }
+    HAL_ResumeTick();
   }
+  // In the short-idle fallback SysTick stayed enabled. Its pending ISR
+  // accounts for the tick without any additional RTC compensation.
+  __enable_irq();  // button ISRs now timestamp presses against the wake time
+  disarmRtcWake();  // cancel Alarm A on early wakes so it cannot fire later
 
   ++window_wakes_;
   if (stopped) {

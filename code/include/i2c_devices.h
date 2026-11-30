@@ -100,6 +100,8 @@ class Max17048 {
 
   bool begin();
   bool read(BatteryReading& reading);
+  // Clears latched STATUS alert flags and CONFIG.ALRT to release the ALRT pin.
+  bool clearAlert();
   // HIBRT was written to "always hibernate" (about 4 uA instead of 23 uA).
   bool hibernating() const { return hibernate_set_; }
 
@@ -110,4 +112,5 @@ class Max17048 {
   I2cBus& bus_;
   bool ready_ = false;
   bool hibernate_set_ = false;
+  uint16_t version_ = 0;
 };

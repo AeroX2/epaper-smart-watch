@@ -73,7 +73,8 @@
         <activity
             android:name=".ui.AppFilterActivity"
             android:exported="false"
-            android:label="Notification apps" />
+            android:label="@string/label_app_filter"
+            android:parentActivityName=".ui.MainActivity" />
 
         <!-- Opened by the watch's Camera app, also over the lock screen. Not recreated on
              rotation, so the watch is not told it closed. -->
@@ -82,7 +83,7 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:label="Watch camera"
+            android:label="@string/label_camera"
             android:launchMode="singleTask"
             android:taskAffinity="com.james.epaperwatch.camera"
             android:theme="@android:style/Theme.Black.NoTitleBar" />
@@ -90,19 +91,22 @@
         <activity
             android:name=".ui.FirmwareUpdateActivity"
             android:exported="false"
-            android:label="Firmware update" />
+            android:label="@string/label_firmware_update"
+            android:parentActivityName=".ui.MainActivity" />
 
         <activity
             android:name=".ui.LogDownloadActivity"
             android:exported="false"
-            android:label="Watch logs" />
+            android:label="@string/label_log_download"
+            android:parentActivityName=".ui.MainActivity" />
 
         <!-- Health Connect permission rationale (privacy policy). Android 9-13: the Health
              Connect app starts it with ACTION_SHOW_PERMISSIONS_RATIONALE. -->
         <activity
             android:name=".ui.HealthRationaleActivity"
             android:exported="true"
-            android:label="Step data">
+            android:label="@string/label_health_rationale"
+            android:parentActivityName=".ui.MainActivity">
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
             </intent-filter>
@@ -129,7 +133,7 @@
              the user in Accessibility settings; limited to Pixel Camera by its config. -->
         <service
             android:name=".bridge.PixelCameraShutter"
-            android:exported="false"
+            android:exported="true"
             android:label="@string/camera_shutter_service"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
@@ -143,7 +147,7 @@
         <service
             android:name=".WatchNotificationListener"
             android:exported="true"
-            android:label="Send notifications to E-Paper Watch"
+            android:label="@string/notification_listener_service"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

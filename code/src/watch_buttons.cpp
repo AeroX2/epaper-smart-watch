@@ -20,8 +20,6 @@ static_assert(BUTTON_PINS[SHARED_SPI_INDEX] == BoardPins::BUTTON_4,
 
 }  // namespace
 
-const uint8_t WatchButtons::DEFAULT_LAYOUT[BUTTON_COUNT] = {0, 2, 3, 1};
-
 bool WatchButtons::validLayout(const uint8_t roles[BUTTON_COUNT]) {
   uint8_t seen = 0;
   for (uint8_t corner = 0; corner < BUTTON_COUNT; ++corner) {
@@ -37,7 +35,9 @@ bool WatchButtons::setLayout(const uint8_t roles[BUTTON_COUNT]) {
   if (!validLayout(roles)) {
     return false;
   }
+  noInterrupts();
   memcpy(roles_, roles, BUTTON_COUNT);
+  interrupts();
   return true;
 }
 
@@ -63,10 +63,16 @@ void WatchButtons::onEdge() {
 void WatchButtons::edge() {
   const uint32_t now = millis();
   for (uint8_t index = 0; index < BUTTON_COUNT; ++index) {
-    if (index == SHARED_SPI_INDEX &&
-        (shared_held_ ||
-         static_cast<int32_t>(now - shared_ignore_until_ms_) < 0)) {
-      continue;
+    if (index == SHARED_SPI_INDEX) {
+      if (shared_held_) {
+        continue;
+      }
+      if (shared_ignoring_) {
+        if (static_cast<int32_t>(now - shared_ignore_until_ms_) < 0) {
+          continue;
+        }
+        shared_ignoring_ = false;
+      }
     }
     const bool low = digitalRead(BUTTON_PINS[index]) == LOW;
     if (low == down_[index]) {
@@ -90,12 +96,16 @@ void WatchButtons::edge() {
 void WatchButtons::sample() {
   // A release inside the bounce lockout is ignored by the interrupt; notice
   // it here so the button is ready for its next press.
-  const uint32_t now = millis();
   for (uint8_t index = 0; index < BUTTON_COUNT; ++index) {
     if (index == SHARED_SPI_INDEX && shared_held_) {
       continue;
     }
     noInterrupts();
+    const uint32_t now = millis();
+    if (index == SHARED_SPI_INDEX && shared_ignoring_ &&
+        static_cast<int32_t>(now - shared_ignore_until_ms_) >= 0) {
+      shared_ignoring_ = false;
+    }
     if (down_[index] && digitalRead(BUTTON_PINS[index]) == HIGH &&
         now - edge_ms_[index] >= DEBOUNCE_MS) {
       down_[index] = false;
@@ -141,6 +151,7 @@ void WatchButtons::setSharedHeld(bool held) {
   // The switch back to an input can itself raise an edge: ignore it.
   noInterrupts();
   shared_ignore_until_ms_ = millis() + 3;
+  shared_ignoring_ = true;
   down_[index] = false;
   shared_held_ = false;
   interrupts();

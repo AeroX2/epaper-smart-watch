@@ -11,6 +11,7 @@ import com.james.epaperwatch.protocol.Out
 import com.james.epaperwatch.protocol.OutMessage
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.sin
@@ -47,7 +48,7 @@ object SunTimes {
  * approximate and kept in [Prefs]; it is refreshed whenever the app is opened (background
  * location access is not needed, and a stale fix is fine: sunrise barely moves with it).
  */
-class SunBridge(private val context: Context, private val prefs: Prefs) {
+class SunBridge(private val prefs: Prefs) {
     fun message(): OutMessage? {
         if (!prefs.sunEnabled) return null
         val lat = prefs.sunLatitude ?: return null
@@ -57,12 +58,23 @@ class SunBridge(private val context: Context, private val prefs: Prefs) {
         return Out.sun(rise, set)
     }
 
+    /** Human-readable sunrise–sunset range for today, or null if no location fix is stored. */
+    fun todaySummary(): String? = todaySummary(prefs)
+
     companion object {
         private const val TAG = "SunBridge"
 
         fun hasPermission(context: Context) =
             context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
+
+        fun todaySummary(prefs: Prefs): String? {
+            val lat = prefs.sunLatitude ?: return null
+            val lon = prefs.sunLongitude ?: return null
+            val (rise, set) = SunTimes.compute(LocalDate.now(), ZoneId.systemDefault(), lat, lon)
+                ?: return null
+            return "%02d:%02d – %02d:%02d".format(Locale.US, rise / 60, rise % 60, set / 60, set % 60)
+        }
 
         /** Stores the newest last-known fix, if any. True when the stored place changed. */
         fun refreshLocation(context: Context, prefs: Prefs): Boolean {

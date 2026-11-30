@@ -10,20 +10,23 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.james.epaperwatch.bridge.AlarmSync
+import com.james.epaperwatch.bridge.CallBridge
 import com.james.epaperwatch.bridge.NotificationRelay
 
 /** Feeds posted/removed notifications into [NotificationRelay] and enables media sessions access. */
 class WatchNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
-        NotificationRelay.seed(this, activeSafely())
-        AlarmSync.seed(packageName, activeSafely())
+        val active = activeSafely()
+        NotificationRelay.seed(this, active)
+        AlarmSync.seed(packageName, active)
         WatchLinkService.instance?.onNotificationAccessGranted()
         WatchLinkService.start(this)
     }
 
     override fun onListenerDisconnected() {
         instance = null
+        CallBridge.clear()
         requestRebind(ComponentName(this, WatchNotificationListener::class.java))
     }
 

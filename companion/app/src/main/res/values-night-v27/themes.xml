@@ -1,0 +1,6 @@
+<resources>
+    <!-- API 27+: light navigation-bar icons on the dark paper colour. -->
+    <style name="Theme.EpaperWatch" parent="Base.Theme.EpaperWatch">
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

@@ -22,18 +22,48 @@ def load_raw_binary(path: pathlib.Path) -> bytes:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("bootloader", type=pathlib.Path)
-    parser.add_argument("application", type=pathlib.Path)
-    parser.add_argument("output", type=pathlib.Path)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "bootloader",
+        type=pathlib.Path,
+        help="resident DFU bootloader binary linked at 0x08000000",
+    )
+    parser.add_argument(
+        "application",
+        type=pathlib.Path,
+        help="relocated watch application binary linked at 0x08010000",
+    )
+    parser.add_argument(
+        "output",
+        type=pathlib.Path,
+        help="combined factory image output path",
+    )
     args = parser.parse_args()
 
     bootloader = load_raw_binary(args.bootloader)
     application = load_raw_binary(args.application)
+    if len(bootloader) < 8:
+        raise SystemExit("bootloader is too small to contain a vector table")
     if len(bootloader) > APP_OFFSET:
         raise SystemExit(
             f"bootloader is {len(bootloader)} bytes; reserved slot is {APP_OFFSET}"
         )
+    boot_stack, boot_reset = struct.unpack_from("<II", bootloader)
+    if not 0x20000000 <= boot_stack <= 0x20030000:
+        raise SystemExit(
+            f"bootloader has invalid initial stack pointer 0x{boot_stack:08X}"
+        )
+    if not 0x08000001 <= boot_reset < 0x08000000 + APP_OFFSET or not boot_reset & 1:
+        raise SystemExit(
+            f"bootloader is not linked for 0x08000000 "
+            f"(reset handler 0x{boot_reset:08X})"
+        )
+    bootloader_elf = args.bootloader.with_suffix(".elf")
+    if bootloader_elf.is_file():
+        try:
+            require_vector_origin(bootloader_elf, 0x08000000, bootloader[:8])
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
     if len(application) > APP_LIMIT - APP_OFFSET:
         raise SystemExit("application does not fit in the OTA application slot")
     if len(application) < 8:

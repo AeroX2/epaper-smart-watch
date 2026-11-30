@@ -3,6 +3,7 @@ package com.james.epaperwatch.data
 import android.content.Context
 import android.content.SharedPreferences
 import com.james.epaperwatch.protocol.Protocol
+import java.time.LocalDate
 
 /** All persisted state: pairing, user settings, filters and the last watch status. */
 class Prefs(context: Context) {
@@ -120,6 +121,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("health_last_sync", 0L)
         set(value) = sp.edit().putLong("health_last_sync", value).apply()
 
+    /** Monotonic clientRecordVersion persisted across Health Connect writes. */
+    var healthVersion: Long
+        get() = sp.getLong("health_version", 0L)
+        set(value) = sp.edit().putLong("health_version", value).apply()
+
     /** Outcome of the last Health Connect write, for the settings screen. */
     var healthStatus: String?
         get() = sp.getString("health_status", null)
@@ -161,9 +167,16 @@ class Prefs(context: Context) {
     var watchCharging: Int
         get() = sp.getInt("watch_charging", -1)
         set(value) = sp.edit().putInt("watch_charging", value).apply()
-    var watchSteps: Int
+    val watchSteps: Int
         get() = sp.getInt("watch_steps", -1)
-        set(value) = sp.edit().putInt("watch_steps", value).apply()
+    val watchStepsDay: LocalDate?
+        get() = sp.getLong("watch_steps_day", Long.MIN_VALUE)
+            .takeIf { it != Long.MIN_VALUE }?.let(LocalDate::ofEpochDay)
+
+    fun recordSteps(steps: Int, day: LocalDate?) {
+        sp.edit().putInt("watch_steps", steps)
+            .putLong("watch_steps_day", day?.toEpochDay() ?: Long.MIN_VALUE).apply()
+    }
     var lastSync: Long
         get() = sp.getLong("last_sync", 0L)
         set(value) = sp.edit().putLong("last_sync", value).apply()
@@ -182,8 +195,9 @@ class Prefs(context: Context) {
     fun clearWatch() {
         sp.edit()
             .remove(K_ADDRESS).remove(K_ASSOCIATION_ID)
-            .remove("fw").remove("watch_flags").remove("watch_proto").remove("watch_battery").remove("watch_mv")
-            .remove("watch_charging").remove("watch_steps").remove("last_sync").remove("history")
+            .remove("fw").remove("watch_flags").remove("watch_battery").remove("watch_mv")
+            .remove("watch_charging").remove("watch_steps").remove("watch_steps_day")
+            .remove("last_sync").remove("history")
             .apply()
     }
 

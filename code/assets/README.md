@@ -6,6 +6,9 @@ the STM32.
 
 - `fonts/`: Atkinson Hyperlegible Next Regular and ExtraBold, licensed under
   the SIL Open Font License 1.1 in `fonts/OFL.txt`.
+- `fonts/archivo/`: Archivo ExtraBold, used for screen headings and the mountain
+  lake clock face, licensed under the SIL Open Font License 1.1 in
+  `fonts/archivo/OFL.txt`.
 - `fonts/barlow/`: Barlow and Barlow Condensed, used by the mountain lake clock
   face, licensed under the SIL Open Font License 1.1 in `fonts/barlow/OFL.txt`.
 - `icons/`: the small Lucide SVG subset used by the watch, with its upstream
@@ -22,5 +25,6 @@ The minimum interface font is 16 px. Dynamic phone text is width-fitted with an
 ellipsis rather than rendered with a smaller fallback font.
 
 Fonts remain in the STM32's internal flash for now. The generated font and icon
-bitmaps use about 33 KiB, so moving them into the external QSPI flash would add
+bitmaps take only a few tens of KiB (see the summary printed by
+`generate_ui_assets.py`), so moving them into the external QSPI flash would add
 runtime complexity without a useful capacity benefit yet.

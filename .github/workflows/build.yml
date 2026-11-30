@@ -19,6 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Test firmware regressions on the host
+        run: sh code/test/host/run.sh
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -42,21 +45,32 @@ jobs:
         working-directory: code/bootloader
         run: pio run -e watch_dfu_bootloader
 
+      - name: Check OTA image identity and install reports
+        working-directory: code
+        run: sh test/host/test_ota.sh .pio/build/watch/firmware.bin .pio/build/watch_direct/firmware.bin
+
       - name: Collect
         run: |
           mkdir -p out
           # Installed over Bluetooth (companion app) or USB
           # (tools/usb_dfu_update.py); needs the bootloader below.
           cp code/.pio/build/watch/firmware.bin out/epaper-watch-firmware.bin
+          cp code/.pio/build/watch/firmware.elf out/epaper-watch-firmware.elf
           # Recovery image linked at 0x08000000, without the bootloader.
           cp code/.pio/build/watch_direct/firmware.bin out/epaper-watch-firmware-direct.bin
           # The staged-update bootloader at 0x08000000 (flashed once, ROM DFU).
           cp code/bootloader/.pio/build/watch_dfu_bootloader/firmware.bin out/epaper-watch-bootloader.bin
+          cp code/bootloader/.pio/build/watch_dfu_bootloader/firmware.elf out/epaper-watch-bootloader.elf
+          # Combined one-time factory image (bootloader + relocated application).
+          python3 code/tools/make_factory_image.py \
+            code/bootloader/.pio/build/watch_dfu_bootloader/firmware.bin \
+            code/.pio/build/watch/firmware.bin \
+            out/epaper-watch-factory.bin
 
       - uses: actions/upload-artifact@v4
         with:
           name: firmware
-          path: out/*.bin
+          path: out/
 
   app:
     runs-on: ubuntu-latest
@@ -82,6 +96,9 @@ jobs:
         run: |
           chmod +x gradlew
           mkdir -p ../out
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            export APP_VERSION_NAME="${GITHUB_REF_NAME#v}"
+          fi
           if [ -n "$KEYSTORE_BASE64" ]; then
             export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
             echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"

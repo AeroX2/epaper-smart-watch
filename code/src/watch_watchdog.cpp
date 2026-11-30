@@ -213,6 +213,26 @@ void WatchWatchdog::feed() {
   ++feed_count;
 }
 
+void WatchWatchdog::pauseHangMonitor() {
+  if (record_after_ticks == 0) {
+    return;
+  }
+  HAL_NVIC_DisableIRQ(LPTIM1_IRQn);
+  LL_LPTIM_ClearFLAG_ARRM(LPTIM1);
+  NVIC_ClearPendingIRQ(LPTIM1_IRQn);
+  __DSB();
+  __ISB();
+}
+
+void WatchWatchdog::resumeHangMonitor() {
+  if (record_after_ticks == 0) {
+    return;
+  }
+  LL_LPTIM_ClearFLAG_ARRM(LPTIM1);
+  NVIC_ClearPendingIRQ(LPTIM1_IRQn);
+  HAL_NVIC_EnableIRQ(LPTIM1_IRQn);
+}
+
 void WatchWatchdog::printStatus(Print& out) const {
   out.print(F("Watchdog: "));
   out.print(TIMEOUT_MS / 1000UL);

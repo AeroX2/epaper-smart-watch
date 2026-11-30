@@ -47,6 +47,15 @@ class StepWindowTest {
         assertEquals(11 * 3600, w.endOffset.totalSeconds)
     }
 
+    @Test fun daylightSavingFallBackDayIs25Hours() {
+        // Sydney clocks go back on 2026-04-05: the day is 25 hours long.
+        val dst = LocalDate.of(2026, 4, 5)
+        val w = StepWindow.of(dst, at(12, 0, dst.plusDays(2)), sydney)!!
+        assertEquals(25 * 3600L, w.end.epochSecond - w.start.epochSecond)
+        assertEquals(11 * 3600, w.startOffset.totalSeconds)
+        assertEquals(10 * 3600, w.endOffset.totalSeconds)
+    }
+
     @Test fun parseDay() {
         assertEquals(day, StepWindow.parseDay("20261117"))
         assertNull(StepWindow.parseDay("20261340"))
@@ -59,5 +68,13 @@ class StepWindowTest {
         assertFalse(StepWindow.isWritable(-5))
         assertTrue(StepWindow.isWritable(1))
         assertFalse(StepWindow.isWritable(StepWindow.MAX_STEPS + 1))
+    }
+
+    @Test fun cachedStatusOnlyUpdatesItsOwnDay() {
+        val history = listOf("20261116" to 4210, "20261117" to 20)
+        val dated = mapOf(day.minusDays(1) to 4210, day to 20)
+        assertEquals(dated, StepWindow.knownSteps(history, day, day.minusDays(1), 4000))
+        assertEquals(dated, StepWindow.knownSteps(history, day, null, 4000))
+        assertEquals(dated + (day to 30), StepWindow.knownSteps(history, day, day, 30))
     }
 }

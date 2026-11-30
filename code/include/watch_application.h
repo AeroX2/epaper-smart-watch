@@ -69,7 +69,7 @@ class WatchApplication {
   void applyUiSelection();
   void processPhoneUpdates();
   bool applyPhoneUpdate(const PhoneUpdate& update);
-  void storeNotification(uint16_t id, const char* app, const char* title,
+  bool storeNotification(uint16_t id, const char* app, const char* title,
                          const char* text);
   bool removeNotification(uint16_t id);
   void dismissShownNotification();
@@ -158,6 +158,12 @@ class WatchApplication {
   static constexpr uint32_t FIND_PHONE_RING_MS = 2UL * 60UL * 1000UL;
   uint32_t find_phone_since_ms_ = 0;
   void serviceFindPhone();
+
+  // Bound Camera Opening / Countdown states so a dropped reply does not keep
+  // the screen stuck and inhibit the screen timeout forever.
+  static constexpr uint32_t CAMERA_OPEN_TIMEOUT_MS = 10000;
+  uint32_t camera_state_since_ms_ = 0;
+  void serviceCameraTimeout();
 
   // Front light switches itself off this long after it was turned on or a
   // button was last pressed.

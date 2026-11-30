@@ -22,14 +22,12 @@ import com.james.epaperwatch.protocol.OutMessage
  *   care, "running in background") never reach the watch.
  * - Each StatusBarNotification key gets a stable small id (1..65535) for as long as it is shown.
  * - Re-posts with identical (sanitised) content are not re-sent.
- * - `NOTIFY.alert` is 1 only the first time a key is forwarded from a live post; content
- *   updates of a forwarded key, session-start replays and filter re-evaluations are silent.
- * - Content updates of a forwarded key are rate-limited ([PowerPolicy.NOTIFY_UPDATE_MIN_MS]):
- *   a notification that edits itself every second reaches the watch at most once per
- *   interval, and the latest content wins.
- * - Removal sends NOTIFY_CLEAR; NOTIFY_DISMISS from the watch only hides it on the watch.
+ * - Live posts can alert for new or changed content. Replays and filter updates are silent.
+ * - Silent live updates are rate-limited by [PowerPolicy.NOTIFY_UPDATE_MIN_MS].
+ * - Removing an item on the phone clears it from the watch. Dismissing it on the watch
+ *   hides that copy until its content changes.
  *
- * Called on the notification listener's main thread.
+ * Runs on the app's main thread (shared by the notification listener and the link service).
  */
 object NotificationRelay {
     /** [message] is the silent (alert = 0) form, used for replays and for comparing content. */
@@ -245,11 +243,13 @@ object NotificationRelay {
 
         var outTitle = title
         var outText = text
-        if (sbn.packageName in prefs.privateApps) outText = "Content hidden"
+        val isPrivate = sbn.packageName in prefs.privateApps
+        if (isPrivate) outText = "Content hidden"
         if (prefs.redactCodes) {
             // Each field is checked with the other as context: "Verification code" / "123456".
-            outTitle = OtpRedactor.redact(title, outText, contextBefore = false)
-            outText = OtpRedactor.redact(outText, title, contextBefore = true)
+            // Always use the original text as context for the title, even when text is hidden.
+            outTitle = OtpRedactor.redact(title, text, contextBefore = false)
+            if (!isPrivate) outText = OtpRedactor.redact(outText, title, contextBefore = true)
         }
         return Content(label, outTitle, outText)
     }

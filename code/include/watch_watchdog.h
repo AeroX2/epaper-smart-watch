@@ -33,6 +33,10 @@ class WatchWatchdog {
   // Does not return when it sends a crash-looping watch to USB DFU.
   void begin();
   static void feed();
+  // Pauses/resumes the LPTIM1 hang-monitor interrupt across short Sleep-mode
+  // idle intervals so LPTIM1 does not wake the CPU every ~131 ms.
+  static void pauseHangMonitor();
+  static void resumeHangMonitor();
   // Start-up breadcrumbs: setup() records each stage it reaches in a backup
   // register (BOOT_STAGE_DONE at the end). If a boot hangs, the next one
   // reports the last stage reached (lastBootStage(), 0 = finished/unknown).

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Read the watch's power log over USB, save it as CSV and summarise it.
 
     python tools/power_log.py COM27                 # read, save, summarise
@@ -39,10 +40,22 @@ BUSY_NAMES = {
 }
 WAKE_COLUMNS = ["wake_rtc", "wake_button", "wake_accel", "wake_battery",
                 "wake_radio", "wake_usb", "wake_other"]
+REQUIRED_COLUMNS = [
+    "seq", "local_epoch", "uptime_s", "type", "flags",
+    "stop_ms", "idle_ms", "awake_ms", "sleeps",
+    "battery_pct", "busy_seen", "blocks_seen",
+    "renders", "display_cs", "ble_rx", "ble_tx",
+    *WAKE_COLUMNS,
+]
 
 
 def read_from_watch(port: str) -> list[str]:
-    import serial  # pyserial
+    try:
+        import serial  # pyserial
+    except ImportError as exc:
+        raise SystemExit(
+            "pyserial is required to read from USB: python -m pip install pyserial"
+        ) from exc
 
     lines: list[str] = []
     with serial.Serial(port, 115200, timeout=0.5) as link:
@@ -79,25 +92,26 @@ def bits(value: int, names: dict[int, str]) -> list[str]:
     return [name for bit, name in names.items() if value & (1 << bit)]
 
 
-def battery_drop(sample: list[dict[str, int]]) -> tuple[int, float]:
-    """Percent used and hours covered, summed over unbroken runs of records.
-
-    A charge (or a reboot) between two runs must not count: the first reading
-    minus the last one across it says nothing about the discharge rate.
-    """
-    valid = [r for r in sample if r["flags"] & 32]
-    drop = 0
+def battery_drop(rows: list[dict[str, int]]) -> tuple[int, float]:
+    """Return percentage points used and hours between valid gauge readings."""
+    previous: dict[str, int] | None = None
+    reading: int | None = None
+    elapsed_ms = 0
     total_ms = 0
-    run: list[dict[str, int]] = []
-    for r in valid + [None]:
-        if r is not None and (not run or r["seq"] == run[-1]["seq"] + 1):
-            run = run + [r]
+    drop = 0
+    for row in rows:
+        if row["type"] != 2 or row["flags"] & 4:
+            previous, reading, elapsed_ms = None, None, 0
             continue
-        if len(run) >= 2:
-            drop += run[0]["battery_pct"] - run[-1]["battery_pct"]
-            total_ms += sum(x["stop_ms"] + x["idle_ms"] + x["awake_ms"]
-                            for x in run[1:])
-        run = [r] if r is not None else []
+        if previous is not None and row["seq"] != previous["seq"] + 1:
+            reading, elapsed_ms = None, 0
+        previous = row
+        elapsed_ms += row["stop_ms"] + row["idle_ms"] + row["awake_ms"]
+        if row["flags"] & 32:
+            if reading is not None:
+                drop += reading - row["battery_pct"]
+                total_ms += elapsed_ms
+            reading, elapsed_ms = row["battery_pct"], 0
     return drop, total_ms / 3.6e6
 
 
@@ -127,8 +141,13 @@ def summarise(rows: list[dict[str, int]]) -> None:
 
     battery = [r for r in intervals if not r["flags"] & 4]  # not on USB
     on_usb = len(intervals) - len(battery)
-    print(f"Intervals on battery: {len(battery)}, on USB power: {on_usb} "
-          "(USB time is left out below: it keeps the watch out of deep sleep)")
+    scope = "battery intervals" if battery else "USB intervals"
+    if battery:
+        print(f"Intervals on battery: {len(battery)}, on USB power: {on_usb} "
+              "(USB time is left out below: it keeps the watch out of deep sleep)")
+    else:
+        print(f"Intervals on battery: 0, on USB power: {on_usb} "
+              "(no battery intervals; showing USB intervals below)")
     sample = battery or intervals
 
     total_ms = sum(r["stop_ms"] + r["idle_ms"] + r["awake_ms"] for r in sample)
@@ -150,13 +169,13 @@ def summarise(rows: list[dict[str, int]]) -> None:
     print(f"  Rough MCU current          {est_ma:7.2f} mA "
           f"(assumes Stop 0.01 mA, Sleep 2.5 mA, awake 7 mA)")
 
-    drop, drop_hours = battery_drop(sample)
+    drop, drop_hours = battery_drop(rows)
     if drop_hours > 0.2:
         print(f"  Battery                    {drop} % used in {drop_hours:.1f} h "
               f"= {drop / drop_hours:5.1f} % an hour on battery")
 
     print()
-    print("What kept it out of deep sleep (share of battery intervals where seen)")
+    print(f"What kept it out of deep sleep (share of {scope} where seen)")
     blocks = Counter()
     for r in sample:
         for name in bits(r["blocks_seen"], BLOCK_NAMES):
@@ -179,7 +198,7 @@ def summarise(rows: list[dict[str, int]]) -> None:
             print(f"  {column[5:]:10} {count / hours:9.1f}")
 
     print()
-    print("State (share of battery intervals)")
+    print(f"State (share of {scope})")
     for bit in (0, 1, 4, 3):
         count = sum(1 for r in sample if r["flags"] & (1 << bit))
         print(f"  {FLAG_NAMES[bit]:20} {pct(count, len(sample))}")
@@ -189,7 +208,7 @@ def summarise(rows: list[dict[str, int]]) -> None:
           f"{sum(r['ble_tx'] for r in sample) / hours:6.1f} notifications out an hour")
 
     print()
-    print("By hour (battery intervals)")
+    print(f"By hour ({scope})")
     print("  hour              batt  stop  sleep awake wakes/min refresh  rx/tx")
     buckets: dict[str, list[dict[str, int]]] = {}
     for r in sample:
@@ -200,7 +219,9 @@ def summarise(rows: list[dict[str, int]]) -> None:
     for key, group in buckets.items():
         t = sum(r["stop_ms"] + r["idle_ms"] + r["awake_ms"] for r in group) or 1
         mins = t / 60000
-        print(f"  {key}  {group[-1]['battery_pct']:3d} %"
+        valid_batt = next((r["battery_pct"] for r in reversed(group) if r["flags"] & 32), None)
+        batt_cell = f"{valid_batt:3d} %" if valid_batt is not None else "  -  "
+        print(f"  {key}  {batt_cell}"
               f" {100 * sum(r['stop_ms'] for r in group) / t:4.0f}%"
               f" {100 * sum(r['idle_ms'] for r in group) / t:5.0f}%"
               f" {100 * sum(r['awake_ms'] for r in group) / t:5.0f}%"
@@ -220,12 +241,19 @@ def main() -> int:
     if args.port:
         lines = read_from_watch(args.port)
         args.csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(f"Saved {len(lines) - 1} records to {args.csv}")
+        print(f"Saved {max(0, len(lines) - 1)} records to {args.csv}")
     elif not args.csv.exists():
         parser.error("give the watch's port, or --csv with a saved log")
 
     with args.csv.open(newline="", encoding="utf-8") as f:
-        rows = [{k: int(v or 0) for k, v in row.items() if k} for row in csv.DictReader(f)]
+        reader = csv.DictReader(f)
+        fieldnames = set(reader.fieldnames or ())
+        missing = [col for col in REQUIRED_COLUMNS if col not in fieldnames]
+        if missing:
+            raise SystemExit(
+                f"{args.csv} is missing required power-log columns: {', '.join(missing)}"
+            )
+        rows = [{k: int(v or 0) for k, v in row.items() if k} for row in reader]
     summarise(rows)
     return 0
 

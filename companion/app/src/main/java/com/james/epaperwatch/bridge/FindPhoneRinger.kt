@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
@@ -18,6 +19,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import com.james.epaperwatch.data.Prefs
+import com.james.epaperwatch.data.WatchState
 import kotlin.math.ceil
 
 /**
@@ -37,23 +39,42 @@ class FindPhoneRinger(
 ) {
     private val prefs = Prefs(context)
     private var ringtone: Ringtone? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var ringing = false
     private val autoStop = Runnable { stop() }
-
+    private val loopCheck = object : Runnable {
+        override fun run() {
+            if (!ringing) return
+            val tone = ringtone ?: return
+            try {
+                if (!tone.isPlaying) tone.play()
+            } catch (e: Exception) {
+                Log.w(TAG, "Ringtone replay failed", e)
+            }
+            handler.postDelayed(this, LOOP_CHECK_MS)
+        }
+    }
 
     fun start() {
         if (ringing) return
         ringing = true
+        isRinging = true
         raiseVolume()
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        requestAudioFocus(attrs)
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
         val tone = RingtoneManager.getRingtone(context, uri)
         if (tone != null) {
-            tone.audioAttributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ALARM)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            if (Build.VERSION.SDK_INT >= 28) tone.isLooping = true
+            tone.audioAttributes = attrs
+            if (Build.VERSION.SDK_INT >= 28) {
+                tone.isLooping = true
+            } else {
+                handler.postDelayed(loopCheck, LOOP_CHECK_MS)
+            }
             try {
                 tone.play()
             } catch (e: Exception) {
@@ -64,20 +85,48 @@ class FindPhoneRinger(
         vibrate()
         showNotification()
         handler.postDelayed(autoStop, MAX_RING_MS)
+        WatchState.notifyChanged()
     }
 
     fun stop() {
         handler.removeCallbacks(autoStop)
+        handler.removeCallbacks(loopCheck)
         if (!ringing) return
         ringing = false
+        isRinging = false
         try {
             ringtone?.stop()
         } catch (_: Exception) {
         }
         ringtone = null
+        abandonAudioFocus()
         restoreVolume()
         vibrator()?.cancel()
         context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        WatchState.notifyChanged()
+    }
+
+    private fun requestAudioFocus(attrs: AudioAttributes) {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attrs)
+            .build()
+        try {
+            audio.requestAudioFocus(request)
+            audioFocusRequest = request
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not request audio focus", e)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val request = audioFocusRequest ?: return
+        audioFocusRequest = null
+        try {
+            context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(request)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not abandon audio focus", e)
+        }
     }
 
     /** Call at service start: undo a raise that a killed process could not undo. */
@@ -170,6 +219,12 @@ class FindPhoneRinger(
         private const val CHANNEL_ID = "find-phone"
         private const val NOTIFICATION_ID = 72
         private const val MAX_RING_MS = 2L * 60 * 1000
+        private const val LOOP_CHECK_MS = 1_500L
         private const val MIN_VOLUME_FRACTION = 0.7
+
+        /** True while Find Phone is actively ringing; observed by [com.james.epaperwatch.ui.MainActivity]. */
+        @Volatile
+        var isRinging: Boolean = false
+            private set
     }
 }

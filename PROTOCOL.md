@@ -110,7 +110,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 |---|---|---|
 | `ACK` / `NAK` | `seq` (, `reason`) | See reliability. |
 | `HELLO` | `proto`, `fw_version`, `flags` | Sent after receiving `HELLO`. `flags` is a decimal bit field: `1` = link encryption required (bonded), `2` = Bluetooth firmware update supported (resident-bootloader build with working external flash), `4` = external flash storage working, `8` = log download supported (see below). |
-| `STATUS` | `battery`, `millivolts`, `steps`, `charging` | Sent after `HELLO`, on `REQUEST|STATUS`, when battery % changes, and at most every 10 min otherwise. `charging` `1` on USB power, `0` on battery. |
+| `STATUS` | `battery`, `millivolts`, `steps`, `charging` | Sent after `HELLO`, on `REQUEST|STATUS`, when battery % changes, and at most every 10 min otherwise. `charging` is `1` on USB power and `0` on battery. |
 | `HISTORY` | `yyyymmdd`, `steps` | One message per stored day (up to 7, oldest first), on `REQUEST|HISTORY`. Followed by `HISTORY_END`. |
 | `HISTORY_END` | — | |
 | `NOTIFY_DISMISS` | `id` | User dismissed it on the watch. The phone keeps its own notification, and does not send this one to the watch again (session start included) until its content changes. |
@@ -125,7 +125,10 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 
 Only offered when the watch's `HELLO` flags include `2`. The image is the same
 `firmware.bin` that USB DFU installs (linked for `0x08010000`, at most 761856 bytes).
-It is staged in the external flash and installed by the resident bootloader after a
+The linker writes `EPW1` and the little-endian address of the vector table at byte
+offset 316. Bluetooth accepts only an application carrying the relocated address. Older
+binaries remain installable with USB DFU and their matching ELF. The image is
+staged in the external flash and installed by the resident bootloader after a
 reboot; USB DFU remains the recovery path. Layout and bootloader behaviour are in
 `code/EXTERNAL_FLASH.md`.
 
@@ -136,12 +139,13 @@ Phone → watch (ordinary seq'd messages):
 | `OTA_BEGIN` | `size`, `crc32`, `version`(16) | Image size in bytes and its CRC-32 (IEEE 802.3, unsigned decimal). The watch asks the wearer to confirm on the watch (select = accept, back = decline; 60 s timeout). ACK only means "received". |
 | `OTA_END` | — | All bytes written. Watch verifies size and CRC over the staged copy. |
 | `OTA_ABORT` | — | Cancel; watch discards the staged data. |
+| `OTA_REPORT_ACK` | `image_crc32` | The phone received the bootloader result for this image. |
 
 Watch → phone:
 
 | Type | Fields | Meaning |
 |---|---|---|
-| `OTA_STATE` | `state`, `detail` | `ACCEPT` (`detail` = max data bytes per chunk the watch will take, at most 240): start sending. `DECLINED`. `BUSY`. `UNSUPPORTED`. `PROGRESS` (`detail` = next expected offset; sent about every 16 KiB and after any rejected chunk). `ERROR` (`detail` = `SIZE`, `CRC`, `IMAGE`, `FLASH`, `TIMEOUT`). `READY` (verified; the watch reboots about 2 s later to install). `INSTALLED` / `FAILED` (`detail` = bootloader result code): reported once in the first session after the reboot. |
+| `OTA_STATE` | `state`, `detail` | `ACCEPT` (`detail` = max data bytes per chunk the watch will take, at most 240): start sending. `DECLINED`. `BUSY`. `UNSUPPORTED`. `PROGRESS` (`detail` = next expected offset; sent about every 16 KiB and after any rejected chunk). `ERROR` (`detail` = `SIZE`, `CRC`, `IMAGE`, `FLASH`, `TIMEOUT`). `READY` (verified; the watch reboots about 2 s later to install). `INSTALLED` / `FAILED` (`detail` = bootloader result code): followed by the image CRC-32 in unsigned decimal. Replayed on each HELLO until acknowledged. Older firmware omits the CRC and expects no acknowledgement. |
 
 Data: each write to the **OTA data** characteristic is `offset` (4 bytes, little-endian)
 followed by 1–N payload bytes (N from `ACCEPT`, and never more than MTU − 3 − 4: the
@@ -222,7 +226,7 @@ and the link must be encrypted with a bond before the watch will talk:
 
 - Empty trailing text fields are still sent, e.g. `CALL|END|`, `EVENT|0|`, `MUSIC|0|0|0||`.
 - If the watch cannot read the seq at all it replies `NAK|0|PARSE`. Out-of-range numbers
-  (e.g. battery > 100) are `NAK|<seq>|PARSE`.
+  (e.g. `battery > 100`, `tone > 5`, or `SUN` with `set < rise + 60`) are `NAK|<seq>|PARSE`.
 - `STATUS` reports `battery` `-1` and `millivolts` `0` when the fuel gauge is unreadable;
   `charging` is `1` while USB power is present and `0` on battery (there is no charger-status line, so a full battery on USB also reads `1`).
 - `HISTORY` holds 6 finished days plus today (today last), kept in the watch's external flash.

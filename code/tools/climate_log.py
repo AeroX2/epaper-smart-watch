@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Read the watch's climate log over USB, save it as CSV and summarise it.
 
     python tools/climate_log.py COM27                    # read, save, summarise
@@ -30,6 +31,7 @@ import math
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 FLAG_ENVIRONMENT_VALID = 1 << 0
 FLAG_ACCEL_VALID = 1 << 1
@@ -38,10 +40,19 @@ FLAG_CHARGING = 1 << 3
 FLAG_TIME_VALID = 1 << 7
 
 MOVED_G = 0.1
+REQUIRED_COLUMNS = [
+    "seq", "local_epoch", "uptime_s", "temperature_c", "humidity_pct",
+    "accel_x_g", "accel_y_g", "accel_z_g", "accel_temp_c", "steps", "flags",
+]
 
 
 def read_from_watch(port: str) -> list[str]:
-    import serial  # pyserial
+    try:
+        import serial  # pyserial
+    except ImportError as exc:
+        raise SystemExit(
+            "pyserial is required to read from USB: python -m pip install pyserial"
+        ) from exc
 
     lines: list[str] = []
     with serial.Serial(port, 115200, timeout=0.5) as link:
@@ -75,10 +86,13 @@ def humidity_at(sensor_c: float, sensor_rh: float, room_c: float) -> float:
     return 100.0 * vapour / saturation_kpa(room_c)
 
 
-def classify(rows: list[dict[str, float]]) -> None:
-    previous = None
+def classify(rows: list[dict[str, Any]]) -> None:
+    previous: dict[str, Any] | None = None
     moved_before = False
     for row in rows:
+        if previous is not None and int(row["seq"]) != int(previous["seq"]) + 1:
+            previous = None
+            moved_before = False
         flags = int(row["flags"])
         moved = row["steps"] > 0
         if previous is not None and flags & FLAG_ACCEL_VALID and \
@@ -97,14 +111,14 @@ def classify(rows: list[dict[str, float]]) -> None:
         previous = row
 
 
-def when(row: dict[str, float]) -> str:
+def when(row: dict[str, Any]) -> str:
     if not int(row["flags"]) & FLAG_TIME_VALID:
         return f"uptime {int(row['uptime_s'])} s"
     return dt.datetime.fromtimestamp(int(row["local_epoch"]), dt.timezone.utc) \
         .strftime("%Y-%m-%d %H:%M")
 
 
-def summarise(rows: list[dict[str, float]], room: float | None) -> None:
+def summarise(rows: list[dict[str, Any]], room: float | None) -> None:
     rows = [r for r in rows if int(r["flags"]) & FLAG_ENVIRONMENT_VALID]
     if not rows:
         print("No records with a sensor reading.")
@@ -124,9 +138,15 @@ def summarise(rows: list[dict[str, float]], room: float | None) -> None:
         temps = [r["temperature_c"] for r in group]
         mean_t = sum(temps) / len(temps)
         mean_rh = sum(r["humidity_pct"] for r in group) / len(group)
-        mean_die = sum(r["accel_temp_c"] for r in group) / len(group)
+        die_readings = [
+            r["accel_temp_c"] for r in group if int(r["flags"]) & FLAG_ACCEL_VALID
+        ]
+        die_cell = (
+            f"{sum(die_readings) / len(die_readings):>6.1f}"
+            if die_readings else f"{'-':>6}"
+        )
         line = f"{state:<9} {len(group):>7} {mean_t:>7.2f} {min(temps):>6.2f} " \
-               f"{max(temps):>6.2f} {mean_rh:>6.1f} {mean_die:>6.1f}"
+               f"{max(temps):>6.2f} {mean_rh:>6.1f} {die_cell}"
         if room is not None:
             line += f" {mean_t - room:>+7.2f} {humidity_at(mean_t, mean_rh, room):>10.1f}"
         print(line)
@@ -150,12 +170,21 @@ def main() -> int:
     if args.port:
         lines = read_from_watch(args.port)
         args.csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(f"Saved {len(lines) - 1} records to {args.csv}")
+        print(f"Saved {max(0, len(lines) - 1)} records to {args.csv}")
     elif not args.csv.exists():
         parser.error("give the watch's port, or --csv with a saved log")
 
     with args.csv.open(newline="", encoding="utf-8") as f:
-        rows = [{k: float(v or 0) for k, v in row.items() if k} for row in csv.DictReader(f)]
+        reader = csv.DictReader(f)
+        fieldnames = set(reader.fieldnames or ())
+        missing = [col for col in REQUIRED_COLUMNS if col not in fieldnames]
+        if missing:
+            raise SystemExit(
+                f"{args.csv} is missing required climate-log columns: {', '.join(missing)}"
+            )
+        rows: list[dict[str, Any]] = [
+            {k: float(v or 0) for k, v in row.items() if k} for row in reader
+        ]
     summarise(rows, args.room)
     return 0
 

@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "ota_format.h"
 #include "watch_ble.h"
 #include "watch_crc32.h"
 #include "watch_flash.h"
@@ -20,17 +21,6 @@ constexpr size_t HEADER_READY_OFFSET = 20;
 constexpr size_t HEADER_RESULT_OFFSET = 24;
 constexpr size_t HEADER_SIZE = 28;
 constexpr uint32_t RESULT_INSTALLED = 1;
-
-// Same test as the bootloader's applicationIsValid().
-constexpr uint32_t APP_START = 0x08010000UL;
-constexpr uint32_t APP_END = 0x080CA000UL;  // exclusive
-constexpr uint32_t SRAM_START = 0x20000000UL;
-constexpr uint32_t SRAM_END = 0x20030000UL;  // inclusive: initial MSP
-
-bool vectorTableIsValid(uint32_t stack, uint32_t reset) {
-  return stack >= SRAM_START && stack <= SRAM_END && reset >= APP_START &&
-         reset < APP_END && (reset & 1U) != 0U;
-}
 
 }  // namespace
 
@@ -79,6 +69,7 @@ void WatchOta::begin(Print& out) {
       watchReadLe32(header) != HEADER_MAGIC) {
     return;
   }
+  report_crc_ = watchReadLe32(header + 12);
   const uint32_t ready = watchReadLe32(header + HEADER_READY_OFFSET);
   const uint32_t result = watchReadLe32(header + HEADER_RESULT_OFFSET);
   if (result != ERASED) {
@@ -93,11 +84,20 @@ void WatchOta::begin(Print& out) {
   }
   if (ready == HEADER_READY) {
     // Ready but never attempted: the bootloader predates Bluetooth updates
-    // (or was bypassed). Erase at once so that a later reset can never
-    // install this stale image; the failure is reported from RAM.
+    // (or was bypassed). Disarm the header and retain the failure across
+    // resets by filling the erased result. Fall back to erasing on error.
     report_pending_ = true;
     report_code_ = 0;
     out.println(F("[WARN] Staged firmware update was not installed."));
+    const uint8_t failed[4]{};
+    uint8_t readback[4];
+    const uint32_t address = HEADER_ADDRESS + HEADER_RESULT_OFFSET;
+    if (flash_.program(address, failed, sizeof(failed)) &&
+        flash_.read(address, readback, sizeof(readback)) &&
+        watchReadLe32(readback) == 0) {
+      report_header_kept_ = true;
+      return;
+    }
   } else {
     out.println(F("Discarding an interrupted firmware transfer."));
   }
@@ -110,23 +110,24 @@ void WatchOta::sendBootReport(Print& out) {
   if (!report_pending_) {
     return;
   }
-  const bool sent =
-      report_code_ == RESULT_INSTALLED
-          ? ble_.send("OTA_STATE|INSTALLED|1")
-          : ble_.sendf("OTA_STATE|FAILED|%lu",
-                       static_cast<unsigned long>(report_code_));
-  if (!sent) {
-    return;  // try again in the next session
+  const char* state = report_code_ == RESULT_INSTALLED ? "INSTALLED" : "FAILED";
+  if (ble_.sendf("OTA_STATE|%s|%lu|%lu", state,
+                 static_cast<unsigned long>(report_code_),
+                 static_cast<unsigned long>(report_crc_))) {
+    out.println(F("Queued firmware update result."));
   }
+}
+
+void WatchOta::acknowledgeBootReport(uint32_t image_crc, Print& out) {
+  if (!report_pending_ || image_crc != report_crc_) {
+    return;
+  }
+  if (report_header_kept_ && !eraseHeader()) {
+    out.println(F("[WARN] Could not clear the firmware install report."));
+    return;  // replay on the next session
+  }
+  report_header_kept_ = false;
   report_pending_ = false;
-  out.print(F("Reported firmware update result "));
-  out.println(report_code_);
-  if (report_header_kept_) {
-    report_header_kept_ = false;
-    if (!eraseHeader()) {
-      out.println(F("[WARN] Could not erase the update header sector."));
-    }
-  }
 }
 
 void WatchOta::showFailure(const char* reason) {
@@ -204,7 +205,8 @@ void WatchOta::accept(Print& out) {
 
   flash_.acquire();
   flash_held_ = true;
-  report_header_kept_ = false;  // the old header is erased right here
+  report_pending_ = false;  // a newly accepted install replaces the old report
+  report_header_kept_ = false;
   const bool ok = eraseHeader() &&
                   flash_.program(HEADER_ADDRESS, header, sizeof(header)) &&
                   flash_.read(HEADER_ADDRESS, check, sizeof(check)) &&
@@ -294,10 +296,10 @@ void WatchOta::verify(Print& out) {
   if (state_ != State::Verifying) {
     return;
   }
-  uint8_t buffer[256];
+  uint8_t buffer[512];
+  static_assert(sizeof(buffer) >= ota::kPrefixSize, "image prefix must fit");
   uint32_t crc = WATCH_CRC32_INIT;
-  uint32_t stack = 0;
-  uint32_t reset = 0;
+  bool valid_image = false;
   for (uint32_t offset = 0; offset < size_;) {
     const uint32_t remaining = size_ - offset;
     const size_t chunk =
@@ -308,8 +310,7 @@ void WatchOta::verify(Print& out) {
       return;
     }
     if (offset == 0) {
-      stack = watchReadLe32(buffer);
-      reset = watchReadLe32(buffer + 4);
+      valid_image = ota::stagedImageIsValid(buffer, size_);
     }
     crc = watchCrc32Update(crc, buffer, chunk);
     offset += chunk;
@@ -323,8 +324,8 @@ void WatchOta::verify(Print& out) {
     fail("CRC");
     return;
   }
-  if (!vectorTableIsValid(stack, reset)) {
-    out.println(F("[FAIL] Staged image has no valid vector table."));
+  if (!valid_image) {
+    out.println(F("[FAIL] Staged image is not a valid relocated watch application."));
     fail("IMAGE");
     return;
   }

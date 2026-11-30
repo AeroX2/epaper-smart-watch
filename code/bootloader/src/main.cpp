@@ -31,11 +31,14 @@ bool applicationIsValid() {
 }
 
 bool consumeDfuRequest() {
+  RCC->APB1ENR1 |= RCC_APB1ENR1_RTCAPBEN;
+  (void)RCC->APB1ENR1;
   if (RTC->BKP19R != DFU_REQUEST_MAGIC) {
     return false;
   }
   PWR->CR1 |= PWR_CR1_DBP;
-  while ((PWR->CR1 & PWR_CR1_DBP) == 0U) {
+  uint32_t bound = 100000U;
+  while ((PWR->CR1 & PWR_CR1_DBP) == 0U && --bound != 0U) {
   }
   RTC->BKP19R = 0U;
   __DSB();
@@ -89,6 +92,10 @@ bool recoveryButtonPressed() {
   SysTick->CTRL = 0U;
   SysTick->LOAD = 0U;
   SysTick->VAL = 0U;
+  FLASH->ACR &= ~(FLASH_ACR_ICEN | FLASH_ACR_DCEN);
+  FLASH->ACR |= FLASH_ACR_ICRST | FLASH_ACR_DCRST;
+  FLASH->ACR &= ~(FLASH_ACR_ICRST | FLASH_ACR_DCRST);
+  FLASH->ACR |= FLASH_ACR_ICEN | FLASH_ACR_DCEN;
   SCB->VTOR = APP_START_ADDRESS;
   __DSB();
   __ISB();

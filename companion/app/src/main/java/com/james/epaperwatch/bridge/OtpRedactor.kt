@@ -40,8 +40,12 @@ object OtpRedactor {
         "^\\s?(?:[$CURRENCY_SYMBOLS]|(?:$CURRENCY_CODES|dollars?|euros?|pounds?|rupees?)\\b)",
         RegexOption.IGNORE_CASE,
     )
-    private val DECIMAL_AFTER = Regex("^[.,]\\d{1,2}(?!\\d)")
-    private val DECIMAL_BEFORE = Regex("\\d[.,]$")
+    private val DECIMAL_AFTER = Regex("^\\.\\d{1,2}(?!\\d)")
+    private val COMMA_DECIMAL_AFTER = Regex(
+        "^,\\d{2}\\s?(?:[$CURRENCY_SYMBOLS]|(?:$CURRENCY_CODES|dollars?|euros?|pounds?|rupees?)\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DECIMAL_BEFORE = Regex("\\d\\.$")
 
     private const val MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec"
     private val MONTH_BEFORE = Regex(
@@ -98,9 +102,10 @@ object OtpRedactor {
 
     private fun isMoney(text: String, r: IntRange): Boolean {
         val before = text.substring((r.first - 6).coerceAtLeast(0), r.first)
-        val after = text.substring(r.last + 1, (r.last + 10).coerceAtMost(text.length))
+        val after = text.substring(r.last + 1, (r.last + 12).coerceAtMost(text.length))
         return MONEY_BEFORE.containsMatchIn(before) || MONEY_AFTER.containsMatchIn(after) ||
-            DECIMAL_AFTER.containsMatchIn(after) || DECIMAL_BEFORE.containsMatchIn(before)
+            DECIMAL_AFTER.containsMatchIn(after) || COMMA_DECIMAL_AFTER.containsMatchIn(after) ||
+            DECIMAL_BEFORE.containsMatchIn(before)
     }
 
     private fun isYear(text: String, r: IntRange, value: String): Boolean {

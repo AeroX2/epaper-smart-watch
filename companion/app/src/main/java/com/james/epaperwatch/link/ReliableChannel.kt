@@ -77,6 +77,15 @@ class ReliableChannel(
             result?.onResult(Outcome.CANCELLED, null)
             return
         }
+        val cleared = if (message.type == "NOTIFY_CLEAR" && message.fields.firstOrNull() == "0") {
+            // A snapshot starts a fresh list. Coalescing its cards with earlier queued
+            // notifications would send those cards before the clear and erase them.
+            val superseded = queue.filter {
+                it.message.type == "NOTIFY" || it.message.type == "NOTIFY_CLEAR"
+            }
+            queue.removeAll(superseded.toSet())
+            superseded
+        } else emptyList()
         val key = message.coalesceKey
         if (key != null) {
             val queued = queue.firstOrNull { it.message.coalesceKey == key }
@@ -91,10 +100,11 @@ class ReliableChannel(
             }
         }
         if (queue.size >= MAX_QUEUE) {
-            Log.w(TAG, "Queue full, dropping ${queue.peekFirst()?.message}")
+            Log.w(TAG, "Queue full, dropping ${queue.peekFirst()?.message?.type}")
             queue.pollFirst()?.result?.onResult(Outcome.CANCELLED, REASON_OVERFLOW)
         }
         queue.addLast(Pending(message, result))
+        cleared.forEach { it.result?.onResult(Outcome.CANCELLED, REASON_SUPERSEDED) }
         pump()
     }
 
@@ -109,7 +119,7 @@ class ReliableChannel(
         val p = inflight ?: return
         if (p.seq != seq) return
         consecutiveTimeouts = 0 // the watch is answering
-        Log.w(TAG, "NAK $reason for ${p.message}")
+        Log.w(TAG, "NAK $reason for ${p.message.type}")
         if (reason == "FULL") {
             handler.removeCallbacks(ackTimeout)
             retry(p, Protocol.FULL_BACKOFF_MS, "FULL")
@@ -146,7 +156,7 @@ class ReliableChannel(
         if (inflight !== p) return
         p.retries++
         if (p.retries > Protocol.MAX_RETRIES) {
-            Log.w(TAG, "Dropping ${p.message} after ${Protocol.MAX_RETRIES} retries ($why)")
+            Log.w(TAG, "Dropping ${p.message.type} after ${Protocol.MAX_RETRIES} retries ($why)")
             finish(p, if (why == "FULL") Outcome.NAKED else Outcome.TIMED_OUT, why)
             return
         }

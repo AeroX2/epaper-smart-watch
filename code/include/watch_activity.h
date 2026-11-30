@@ -62,6 +62,8 @@ class WatchActivity {
   WatchConfigStore& store_;
 
   uint32_t sensor_step_baseline_ = 0;
+  uint32_t last_sensor_steps_ = 0;
+  bool has_last_sensor_steps_ = false;
   uint32_t reported_step_baseline_ = 0;
   bool hardware_activity_ready_ = false;
 

@@ -24,6 +24,15 @@
    keep the buffers full. The count is now reset on disconnect, and
    aclBufferFree() lets the application skip a send instead of waiting.
 
+4. Stale encryption state across connections. ATTClass::addConnection() left
+   _peers[peerIndex].encryption untouched when reusing a peer slot, and
+   ATTClass::disconnect() skipped clearing peer encryption, handles and CCCDs
+   whenever HCI.disconnect() returned an error (and never cleared encryption
+   at all). A subsequent unencrypted connection could therefore inherit
+   ENCRYPTED_AES from an earlier peer. Both paths now reset encryption to
+   PEER_ENCRYPTION::NO_ENCRYPTION, and disconnect() always clears local peer
+   and CCCD state regardless of HCI.disconnect()'s return code.
+
 The library lives in .pio/libdeps (not in git), so the fixes are applied there
 before each build. It is idempotent and fails the build if the library text
 is not what it expects, for example after a version change.
@@ -33,8 +42,36 @@ from pathlib import Path
 Import("env")  # noqa: F821  (provided by PlatformIO)
 
 EDITS = {
-    "ATT.cpp": [("  return ATT_MAX_PEERS + 1;\n}\n// Get the encryption state",
-                 "  return 0xFFFF;\n}\n// Get the encryption state", 1)],
+    "ATT.cpp": [
+        ("  return ATT_MAX_PEERS + 1;\n}\n// Get the encryption state",
+         "  return 0xFFFF;\n}\n// Get the encryption state", 1),
+        ("  _peers[peerIndex].connectionHandle = handle;\n"
+         "  _peers[peerIndex].role = role;\n"
+         "  _peers[peerIndex].mtu = 23;\n"
+         "  _peers[peerIndex].addressType = peerBdaddrType;",
+         "  _peers[peerIndex].connectionHandle = handle;\n"
+         "  _peers[peerIndex].role = role;\n"
+         "  _peers[peerIndex].mtu = 23;\n"
+         "  _peers[peerIndex].encryption = PEER_ENCRYPTION::NO_ENCRYPTION;\n"
+         "  _peers[peerIndex].addressType = peerBdaddrType;", 1),
+        ("    if (HCI.disconnect(_peers[i].connectionHandle) != 0) {\n"
+         "      continue;\n"
+         "    }\n",
+         "    (void)HCI.disconnect(_peers[i].connectionHandle);\n", 1),
+        ("    _peers[i].connectionHandle = 0xffff;\n"
+         "    _peers[i].role = 0x00;\n"
+         "    _peers[i].addressType = 0x00;\n"
+         "    memset(_peers[i].address, 0x00, sizeof(_peers[i].address));\n"
+         "    memset(_peers[i].resolvedAddress, 0x00, sizeof(_peers[i].resolvedAddress));\n"
+         "    _peers[i].mtu = 23;",
+         "    _peers[i].connectionHandle = 0xffff;\n"
+         "    _peers[i].role = 0x00;\n"
+         "    _peers[i].addressType = 0x00;\n"
+         "    memset(_peers[i].address, 0x00, sizeof(_peers[i].address));\n"
+         "    memset(_peers[i].resolvedAddress, 0x00, sizeof(_peers[i].resolvedAddress));\n"
+         "    _peers[i].mtu = 23;\n"
+         "    _peers[i].encryption = PEER_ENCRYPTION::NO_ENCRYPTION;", 1),
+    ],
     "HCI.cpp": [("if(connectionHandle>ATT_MAX_PEERS){",
                  "if(connectionHandle==0xFFFF){", 2),
                 ("    L2CAPSignaling.removeConnection(disconnComplete->handle, disconnComplete->reason);\n",

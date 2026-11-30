@@ -115,27 +115,27 @@ object StepSync {
     }
 
     /** STATUS: the watch's step count for today. */
-    fun onStepsToday(context: Context, steps: Int) {
+    fun onStatus(context: Context, prefs: Prefs, steps: Int) {
         val zone = ZoneId.systemDefault()
         val now = Instant.now()
-        val today = LocalDate.now(zone)
+        val today = now.atZone(zone).toLocalDate()
         val sinceMidnight = Duration.between(today.atStartOfDay(zone).toInstant(), now)
-        if (sinceMidnight < MIDNIGHT_GUARD) return
+        prefs.recordSteps(steps, today.takeIf { sinceMidnight >= MIDNIGHT_GUARD })
+        if (!prefs.healthSync || sinceMidnight < MIDNIGHT_GUARD) return
         write(context, mapOf(today to steps))
     }
 
     /** HISTORY: finished days (and today, last) as (yyyymmdd, steps). */
     fun onHistory(context: Context, days: List<Pair<String, Int>>) {
-        val parsed = LinkedHashMap<LocalDate, Int>()
-        for ((key, steps) in days) StepWindow.parseDay(key)?.let { parsed[it] = steps }
-        write(context, parsed)
+        write(context, StepWindow.knownSteps(days, LocalDate.now()))
     }
 
     /** Write everything the phone currently knows (used when the option is switched on). */
     fun syncNow(context: Context) {
         val prefs = Prefs(context)
-        onHistory(context, prefs.history)
-        if (prefs.watchSteps > 0) onStepsToday(context, prefs.watchSteps)
+        write(context, StepWindow.knownSteps(
+            prefs.history, LocalDate.now(), prefs.watchStepsDay, prefs.watchSteps,
+        ))
     }
 
     private fun write(context: Context, days: Map<LocalDate, Int>) {
@@ -185,6 +185,7 @@ object StepSync {
             return
         }
         val device = Device(manufacturer = "DIY", model = "E-Paper Watch", type = Device.TYPE_WATCH)
+        val version = maxOf(now.toEpochMilli(), prefs.healthVersion + 1L)
         val records = windows.map { (window, steps) ->
             StepsRecord(
                 startTime = window.start,
@@ -195,13 +196,14 @@ object StepSync {
                 metadata = Metadata(
                     clientRecordId = RECORD_ID_PREFIX + window.key,
                     // Health Connect replaces the record with this id only for a higher version.
-                    clientRecordVersion = now.toEpochMilli(),
+                    clientRecordVersion = version,
                     device = device,
                     recordingMethod = Metadata.RECORDING_METHOD_AUTOMATICALLY_RECORDED,
                 ),
             )
         }
         client.insertRecords(records)
+        prefs.healthVersion = version
         for ((window, steps) in windows) {
             if (window.complete) completed[window.key] = steps else todayWritten = window.key to steps
         }

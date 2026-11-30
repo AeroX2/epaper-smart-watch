@@ -55,7 +55,7 @@ enum WatchSleepBusy : uint8_t {
 //    armed first, at most STOP_MAX_MS ahead so the 20 s IWDG is fed), the
 //    button / BMA400 / MAX17048 EXTI lines, VDDUSB appearing (PVM1) and, when
 //    the radio is on, the IPCC interrupt from CPU2.
-//  * Sleep (LowPower.idle(), the behaviour before deep sleep existed): CPU
+//  * Sleep (main regulator on): CPU
 //    halted, clocks and regulator on, so USB CDC, timers and tones keep
 //    working. At most IDLE_MAX_MS at a time.
 //
@@ -146,7 +146,9 @@ class WatchPower {
   friend void watchPowerUsbSupplyInterrupt();
 
   bool armRtcWake(uint32_t ms, uint64_t& target_ms);
+  // A successful sleep returns with IRQs masked until millis() is restored.
   StopResult enterStop(uint32_t ms);
+  bool enterIdle(uint32_t ms);
   void rollWindow(uint32_t now);
   static void printBlockers(Print& out, uint16_t blocks, uint8_t busy);
 
@@ -161,6 +163,7 @@ class WatchPower {
   bool backstop_ok_ = false;     // IWDG runs in Stop
   bool usb_monitor_ok_ = false;  // PVM1 enabled
   uint32_t boot_ms_ = 0;
+  mutable bool boot_grace_done_ = false;
   uint32_t hold_until_ms_ = 0;
   bool hold_active_ = false;
 

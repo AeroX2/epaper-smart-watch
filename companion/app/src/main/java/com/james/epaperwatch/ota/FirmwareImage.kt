@@ -32,7 +32,10 @@ class FirmwareImage private constructor(
         private const val RAM_START = 0x2000_0000L
         private const val RAM_END = 0x2003_0000L
         private const val APP_START = 0x0801_0000L
-        private const val APP_END = 0x080C_9FFFL
+        // tools/watch_image.ld places the identity after 79 STM32WB5M vectors.
+        private const val IDENTITY_OFFSET = 79 * 4
+        private const val IDENTITY_MAGIC = 0x31575045L // "EPW1"
+        private const val PREFIX_BYTES = IDENTITY_OFFSET + 8
 
         /** Largest file worth reading: a full image plus a DFU suffix. */
         const val MAX_FILE_BYTES = Protocol.OTA_MAX_IMAGE_BYTES + DFU_SUFFIX_BYTES
@@ -40,13 +43,21 @@ class FirmwareImage private constructor(
         fun parse(name: String, file: ByteArray): Result {
             val stripped = hasDfuSuffix(file)
             val image = if (stripped) file.copyOf(file.size - DFU_SUFFIX_BYTES) else file
-            if (image.size < Protocol.OTA_MIN_IMAGE_BYTES) {
+            if (image.size < PREFIX_BYTES + 2) {
                 return Result.Invalid("The file is too small to be a firmware image.")
             }
             if (image.size > Protocol.OTA_MAX_IMAGE_BYTES) {
                 return Result.Invalid(
                     "The image is ${image.size} bytes; the watch takes at most " +
                         "${Protocol.OTA_MAX_IMAGE_BYTES}.",
+                )
+            }
+            if (word(image, IDENTITY_OFFSET) != IDENTITY_MAGIC ||
+                word(image, IDENTITY_OFFSET + 4) != APP_START
+            ) {
+                return Result.Invalid(
+                    "Choose the relocated watch firmware. Bluetooth updates require a binary " +
+                        "with the application link address. Older builds can be installed over USB.",
                 )
             }
             val stack = word(image, 0)
@@ -57,7 +68,8 @@ class FirmwareImage private constructor(
                 )
             }
             val reset = word(image, 4)
-            if (reset and 1L == 0L || (reset and 1L.inv()) !in APP_START..APP_END) {
+            val entry = reset and 1L.inv()
+            if (reset and 1L == 0L || entry !in (APP_START + PREFIX_BYTES)..(APP_START + image.size - 2)) {
                 return Result.Invalid(
                     "Not a watch firmware image: the reset vector (0x${hex(reset)}) is not a " +
                         "thumb address inside the application area (is this a bootloader build?).",

@@ -27,12 +27,9 @@ enum class WatchIcon : uint8_t {
   Timer,
   Alarms,
   Music,
-  Weather,
-  Sensors,
   Activity,
   Settings,
   Bluetooth,
-  Battery,
   Phone,
   Camera,
   Count,
@@ -48,10 +45,7 @@ namespace WatchAssets {
 extern const BitmapFont Ui16;
 extern const BitmapFont Ui20;
 extern const BitmapFont Bold22;
-extern const BitmapFont Bold30;
 extern const BitmapFont Bold36;
-extern const BitmapFont Clock64;
-extern const BitmapFont LakeEvent16;
 extern const BitmapFont LakeReading18;
 extern const BitmapFont LakeDate20;
 extern const BitmapFont LakeClock62;

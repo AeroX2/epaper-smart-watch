@@ -72,7 +72,9 @@ class WatchFlashRing {
   uint32_t slotAddress(uint32_t slot) const {
     return start_ + slot * record_size_;
   }
-  uint32_t firstSeq(uint32_t sector) const;
+  bool firstSeq(uint32_t sector, uint32_t& seq) const;
+  bool recover();
+  bool recoverTail(uint32_t sector, uint32_t used_sectors);
   bool valid(const uint8_t* record) const;
   // The sector holding the oldest records: where a full lap starts.
   uint32_t oldestSector() const;
@@ -85,6 +87,7 @@ class WatchFlashRing {
   WatchFlash* flash_ = nullptr;
   uint32_t next_slot_ = 0;  // where the next record goes
   uint32_t next_seq_ = 1;
+  uint32_t sector_end_ = 0;  // one past the highest occupied sector
   uint32_t records_ = 0;    // valid records found at begin + appended
   uint32_t write_failures_ = 0;
 };

@@ -16,7 +16,7 @@ class BLECharacteristic;
 enum class PhoneUpdateType : uint8_t {
   None,
   Hello,           // number[0]=proto
-  Time,            // utc, number[0]=offset seconds, number[2]=next offset
+  Time,            // utc, number[0]=offset seconds, transition_utc=next offset
                    // change (utc, 0 = none), number[1]=offset after it
   Notify,          // number[0]=id, number[1]=alert (1 = new arrival),
                    // text_a=app, text_b=title, text_c=text
@@ -44,6 +44,7 @@ enum class PhoneUpdateType : uint8_t {
   OtaBegin,        // number[0]=size, utc=crc32, text_a=version
   OtaEnd,
   OtaAbort,
+  OtaReportAck,    // utc=image CRC of the received bootloader report
   LogBegin,        // number[0]=log (0 power, 1 climate), utc=after_seq,
                    // number[1]=bytes per log data notification
   LogAbort,
@@ -58,6 +59,7 @@ constexpr uint8_t HELLO_FLAG_LOGS = 8;
 struct PhoneUpdate {
   PhoneUpdateType type = PhoneUpdateType::None;
   uint32_t utc = 0;
+  uint32_t transition_utc = 0;
   int32_t number[4]{};
   char text_a[29]{};
   char text_b[29]{};
@@ -172,6 +174,7 @@ class WatchBle {
   void enqueueControl(const char* format, ...)
       __attribute__((format(printf, 2, 3)));
   void clearOutbound();
+  void handleDisconnect();
   void drainOutbound();
   void applyAdvertising(bool fast);
 

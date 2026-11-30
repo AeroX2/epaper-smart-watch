@@ -182,9 +182,10 @@ class MediaBridge(
         val playback = controller.playbackState
         val metadata = controller.metadata
         val playing = isPlaying(controller)
-        var positionMs = playback?.position ?: 0L
-        if (playing && playback != null && playback.lastPositionUpdateTime > 0) {
-            val delta = SystemClock.elapsedRealtime() - playback.lastPositionUpdateTime
+        val rawPosition = playback?.position ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
+        var positionMs = if (rawPosition >= 0L) rawPosition else 0L
+        if (playing && playback != null && rawPosition >= 0L && playback.lastPositionUpdateTime > 0) {
+            val delta = (SystemClock.elapsedRealtime() - playback.lastPositionUpdateTime).coerceAtLeast(0L)
             positionMs += (delta * playback.playbackSpeed).toLong()
         }
         val durationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L

@@ -13,7 +13,7 @@ import io
 from pathlib import Path
 
 import cairosvg
-from PIL import Image, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,20 +28,20 @@ FONT_SPECS = [
     ("Ui16", "AtkinsonHyperlegibleNext-Regular.ttf", 16),
     ("Ui20", "AtkinsonHyperlegibleNext-Regular.ttf", 20),  # notification body
     ("Bold22", "AtkinsonHyperlegibleNext-ExtraBold.ttf", 22),
-    ("Bold30", "AtkinsonHyperlegibleNext-ExtraBold.ttf", 30),  # long app names
     ("Bold36", "AtkinsonHyperlegibleNext-ExtraBold.ttf", 36),
-    ("Clock64", "AtkinsonHyperlegibleNext-ExtraBold.ttf", 64),
-    # Mountain lake clock face.
-    ("LakeEvent16", "archivo/Archivo-Medium.ttf", 16),
+    # Mountain lake clock face and Shore apps.
     ("LakeReading18", "archivo/Archivo-ExtraBold.ttf", 18),
     ("LakeDate20", "archivo/Archivo-ExtraBold.ttf", 20),
-    ("LakeClock62", "archivo/Archivo-ExtraBold.ttf", 62),
+    # Large numerals only: '-', '.', '/', '0'-'9', ':'.
+    ("LakeClock62", "archivo/Archivo-ExtraBold.ttf", 62, 0, (45, 58)),
     # Mountain lake clock face, Barlow. A fourth value is tracking: extra
-    # pixels added to every advance, for spaced capitals.
+    # pixels added to every advance, for spaced capitals; an optional fifth
+    # is an inclusive (first, last) ASCII range.
     ("LakeDay14", "barlow/Barlow-Bold.ttf", 14, 2),
     ("LakeNext16", "barlow/Barlow-SemiBold.ttf", 16),
     ("LakeFigure18", "barlow/BarlowCondensed-SemiBold.ttf", 18),
-    ("LakeTime80", "barlow/BarlowCondensed-Bold.ttf", 80),
+    # Clock hours and minutes only: '0'-'9'.
+    ("LakeTime80", "barlow/BarlowCondensed-Bold.ttf", 80, 0, (48, 57)),
 ]
 
 ICON_NAMES = [
@@ -49,12 +49,9 @@ ICON_NAMES = [
     "timer",
     "alarm-clock",
     "music",
-    "cloud-sun",
-    "gauge",
     "activity",
     "settings",
     "bluetooth",
-    "battery-medium",
     "smartphone",
     "camera",
 ]
@@ -123,12 +120,23 @@ def solid_colon_dots(image: Image.Image) -> Image.Image:
     return result
 
 
-def render_font(symbol: str, filename: str, size: int, tracking: int = 0):
+def render_font(
+    symbol: str,
+    filename: str,
+    size: int,
+    tracking: int = 0,
+    char_range: tuple[int, int] = (FIRST, LAST),
+):
+    first, last = char_range
+    assert 0 <= first <= last <= 255, f"{symbol}: invalid char_range {char_range}"
     font = ImageFont.truetype(str(FONT_DIR / filename), size)
     ascent, descent = font.getmetrics()
+    assert 0 <= size <= 255, f"{symbol}: size {size} out of uint8 range"
+    assert 0 <= ascent <= 255, f"{symbol}: ascent {ascent} out of uint8 range"
+    assert 0 <= descent <= 255, f"{symbol}: descent {descent} out of uint8 range"
     glyphs = []
     bitmap: list[int] = []
-    for codepoint in range(FIRST, LAST + 1):
+    for codepoint in range(first, last + 1):
         character = chr(codepoint)
         left, top, right, bottom = font.getbbox(character, anchor="ls")
         width = max(0, right - left)
@@ -136,8 +144,6 @@ def render_font(symbol: str, filename: str, size: int, tracking: int = 0):
         offset = len(bitmap)
         if width and height:
             image = Image.new("L", (width, height), 0)
-            from PIL import ImageDraw
-
             ImageDraw.Draw(image).text(
                 (-left, -top), character, font=font, fill=255, anchor="ls"
             )
@@ -145,8 +151,13 @@ def render_font(symbol: str, filename: str, size: int, tracking: int = 0):
                 image = solid_colon_dots(image)
             bitmap.extend(pack_image(image))
         advance = max(1, round(font.getlength(character))) + tracking
+        assert 0 <= width <= 255, f"{symbol} {character!r}: width {width}"
+        assert 0 <= height <= 255, f"{symbol} {character!r}: height {height}"
+        assert -128 <= left <= 127, f"{symbol} {character!r}: x_offset {left}"
+        assert -128 <= top <= 127, f"{symbol} {character!r}: y_offset {top}"
+        assert 0 <= advance <= 255, f"{symbol} {character!r}: x_advance {advance}"
         glyphs.append((offset, width, height, left, top, advance))
-    return symbol, size, ascent, descent, glyphs, bitmap
+    return symbol, first, last, size, ascent, descent, glyphs, bitmap
 
 
 def render_icon(name: str, size: int) -> Image.Image:
@@ -201,12 +212,9 @@ enum class WatchIcon : uint8_t {
   Timer,
   Alarms,
   Music,
-  Weather,
-  Sensors,
   Activity,
   Settings,
   Bluetooth,
-  Battery,
   Phone,
   Camera,
   Count,
@@ -233,7 +241,7 @@ const uint8_t* iconBitmap();
 
 namespace {
 """
-    for symbol, size, ascent, descent, glyphs, bitmap in fonts:
+    for symbol, first, last, size, ascent, descent, glyphs, bitmap in fonts:
         source += f"\nconstexpr uint8_t {symbol}_BITMAP[] = {{\n{cpp_bytes(bitmap)}\n}};\n"
         source += f"constexpr BitmapGlyph {symbol}_GLYPHS[] = {{\n"
         for offset, width, height, left, top, advance in glyphs:
@@ -251,10 +259,10 @@ namespace {
         if size == 28:
             source += f"    {{{offset}, 28, 28}},\n"
     source += "};\n\n}  // namespace\n\nnamespace WatchAssets {\n"
-    for symbol, size, ascent, descent, *_ in fonts:
+    for symbol, first, last, size, ascent, descent, *_ in fonts:
         source += (
             f"const BitmapFont {symbol} = {{{symbol}_BITMAP, {symbol}_GLYPHS, "
-            f"{FIRST}, {LAST}, {size}, {ascent}, {descent}}};\n"
+            f"{first}, {last}, {size}, {ascent}, {descent}}};\n"
         )
     source += """
 

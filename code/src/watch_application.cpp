@@ -67,7 +67,7 @@ void WatchApplication::configureGpio() {
 
   buttons_.begin();
   pinMode(BoardPins::ACCEL_INT1, INPUT);
-  pinMode(BoardPins::ACCEL_INT2, INPUT);
+  pinMode(BoardPins::ACCEL_INT2, INPUT_ANALOG);
   pinMode(BoardPins::BATTERY_ALERT, INPUT_PULLUP);
 }
 
@@ -165,7 +165,8 @@ void WatchApplication::serviceDisplayLight() {
   }
   setDisplayLight(false);
   Serial.println(F("Display LED ring: auto-off."));
-  if (display_controller_.active() && ui_.screen() == WatchScreen::Settings) {
+  if (display_controller_.active() && ui_.screen() == WatchScreen::Settings &&
+      ui_.isInside()) {
     renderUi();  // the Settings list shows the switch
   }
 }
@@ -258,6 +259,13 @@ uint32_t WatchApplication::sleepBudgetMs() {
   consider(ble_.msUntilAdvertisingService());
   if (model_.find_phone_active) {
     consider(remaining(FIND_PHONE_RING_MS, now - find_phone_since_ms_));
+  }
+  if (model_.camera_state == CameraState::Opening) {
+    consider(remaining(CAMERA_OPEN_TIMEOUT_MS, now - camera_state_since_ms_));
+  } else if (model_.camera_state == CameraState::Countdown) {
+    const uint32_t limit_ms =
+        (static_cast<uint32_t>(model_.camera_number) + 6UL) * 1000UL;
+    consider(remaining(limit_ms, now - camera_state_since_ms_));
   }
   if (usb_power_seen_ && !usb_started_) {
     consider(remaining(USB_SETTLE_MS, now - usb_power_since_ms_));
@@ -393,8 +401,8 @@ void WatchApplication::renderUi() {
 // One power-log record. A boot record carries the state at startup; an
 // interval record carries what happened since the previous record.
 void WatchApplication::writePowerLog(uint8_t type) {
-  if (!power_log_.available() || !ota_.idle()) {
-    return;  // the external flash belongs to a firmware transfer
+  if (!power_log_.available() || !ota_.idle() || log_transfer_.active()) {
+    return;  // the external flash belongs to an update or log download
   }
   const uint32_t now = millis();
   readBattery();
@@ -488,9 +496,18 @@ void WatchApplication::writePowerLog(uint8_t type) {
 }
 
 void WatchApplication::servicePowerLog() {
-  if (millis() - power_log_ms_ >= POWER_LOG_INTERVAL_MS) {
-    writePowerLog(PowerLogRecord::TYPE_INTERVAL);
-    writeClimateLog();
+  if (millis() - power_log_ms_ < POWER_LOG_INTERVAL_MS || !ota_.idle() ||
+      log_transfer_.active()) {
+    return;
+  }
+  const bool use_flash = power_log_.available() || climate_log_.available();
+  if (use_flash) {
+    flash_.acquire();
+  }
+  writePowerLog(PowerLogRecord::TYPE_INTERVAL);
+  writeClimateLog();
+  if (use_flash) {
+    flash_.release();
   }
 }
 
@@ -498,12 +515,15 @@ void WatchApplication::servicePowerLog() {
 // heats the sensor: charging, the front light, display refreshes, and wrist
 // movement (steps, and the orientation from minute to minute).
 void WatchApplication::writeClimateLog() {
-  if (!climate_log_.available() || !ota_.idle()) {
+  if (!climate_log_.available() || !ota_.idle() || log_transfer_.active()) {
     return;
   }
   ClimateLogRecord r{};
   uint8_t flags = 0;
-  if (readEnvironment()) {
+  const bool have_environment =
+      (model_.environment_valid && millis() - environment_read_ms_ < 5000) ||
+      readEnvironment();
+  if (have_environment) {
     flags |= ClimateLogRecord::FLAG_ENVIRONMENT_VALID;
     r.temperature_cc = static_cast<int16_t>(
         constrain(lroundf(last_environment_.temperature_c * 100.0f), -32768L,
@@ -845,7 +865,7 @@ void WatchApplication::applyUiAction(WatchUiAction action) {
       }
       break;
     case WatchUiAction::PhoneSettingsChanged:
-      if (model_.quiet_mode) {
+      if (model_.quiet_mode && !model_.vibration_on) {
         alarm_.stopCallAlert();
       }
       persistSettings();
@@ -883,6 +903,7 @@ void WatchApplication::applyUiAction(WatchUiAction action) {
       if (ble_.send("CAMERA|OPEN")) {
         model_.camera_state = CameraState::Opening;
         model_.camera_number = 0;
+        camera_state_since_ms_ = millis();
       } else {
         model_.camera_state = CameraState::Closed;
         Serial.println(F("Camera: no phone connected."));
@@ -917,51 +938,15 @@ void WatchApplication::applyUiSelection() {
   applyUiAction(ui_.select(model_));
 }
 
-void WatchApplication::storeNotification(uint16_t id, const char* app,
+bool WatchApplication::storeNotification(uint16_t id, const char* app,
                                          const char* title,
                                          const char* text) {
-  WatchNotification* list = model_.notifications;
-  uint8_t count = model_.notification_count;
-  // New arrivals are not redrawn (see applyPhoneUpdate), so the paging index
-  // must keep pointing at the notification that is on screen; otherwise the
-  // next select would dismiss one the user has not seen.
-  // When Messages is not open, a new arrival simply becomes the first shown.
-  const bool viewing =
-      ui_.screen() == WatchScreen::Notifications && ui_.isInside();
-  if (!viewing) {
-    ui_.setNotificationIndex(0);
-  }
-  const uint8_t shown_index = ui_.notificationIndex();
-  const bool track_shown = viewing && shown_index < count;
-  const uint16_t shown_id = track_shown ? list[shown_index].id : 0;
-  const bool shown_replaced = track_shown && shown_id == id;
-  for (uint8_t index = 0; index < count; ++index) {
-    if (list[index].id == id) {
-      memmove(&list[index], &list[index + 1],
-              sizeof(WatchNotification) * (count - index - 1));
-      --count;
-      break;
-    }
-  }
-  if (count >= WatchUiModel::MAX_NOTIFICATIONS) {
-    count = WatchUiModel::MAX_NOTIFICATIONS - 1;  // drop the oldest
-  }
-  memmove(&list[1], &list[0], sizeof(WatchNotification) * count);
-  list[0].id = id;
-  copyPhoneText(list[0].app, app);
-  copyPhoneText(list[0].title, title);
-  copyPhoneText(list[0].text, text);
-  model_.notification_count = static_cast<uint8_t>(count + 1);
-
-  if (track_shown && !shown_replaced) {
-    for (uint8_t index = 1; index < model_.notification_count; ++index) {
-      if (list[index].id == shown_id) {
-        ui_.setNotificationIndex(index);
-        break;
-      }
-    }
-  }
-  ui_.clampNotificationIndex(model_.notification_count);
+  WatchNotification item{};
+  item.id = id;
+  copyPhoneText(item.app, app);
+  copyPhoneText(item.title, title);
+  copyPhoneText(item.text, text);
+  return ui_.storeNotification(model_, item);
 }
 
 bool WatchApplication::removeNotification(uint16_t id) {
@@ -1050,9 +1035,14 @@ void WatchApplication::servicePhoneLink() {
     model_.phone_dnd = false;
     bool redraw = ota_.onDisconnect(Serial);
     model_.camera_state = CameraState::Closed;
-    // These apps show the link state.
-    redraw |= ui_.screen() == WatchScreen::FindPhone ||
-              ui_.screen() == WatchScreen::Camera;
+    // These screens show the link state.
+    const WatchScreen screen = ui_.screen();
+    redraw |= screen == WatchScreen::Clock ||
+              (ui_.isInside() &&
+               (screen == WatchScreen::Music ||
+                screen == WatchScreen::Settings ||
+                screen == WatchScreen::FindPhone ||
+                screen == WatchScreen::Camera));
     if (model_.call_active) {
       endCall();
       redraw = true;
@@ -1112,15 +1102,20 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       }
       ota_.sendBootReport(Serial);
       model_.camera_state = CameraState::Closed;
-      // These apps show the link state.
-      return screen == WatchScreen::FindPhone || screen == WatchScreen::Camera;
+      // These screens show the link state.
+      return screen == WatchScreen::Clock ||
+             (ui_.isInside() &&
+              (screen == WatchScreen::Music ||
+               screen == WatchScreen::Settings ||
+               screen == WatchScreen::FindPhone ||
+               screen == WatchScreen::Camera));
     case PhoneUpdateType::Time: {
       // Sent at every session start: only a changed minute or date is worth
       // an e-paper refresh.
       const uint32_t shown_minute = model_.local_epoch / 60UL;
       const bool was_valid = model_.time_valid;
       if (rtc_.setUtc(update.utc, n[0])) {
-        rtc_.setTransition(static_cast<uint32_t>(n[2]), n[1]);
+        rtc_.setTransition(update.transition_utc, n[1]);
         rtc_.updateModel(model_);
         Serial.print(F("BLE time synchronization applied, UTC offset "));
         Serial.println(n[0]);
@@ -1129,9 +1124,9 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
              (!was_valid || model_.local_epoch / 60UL != shown_minute);
     }
     case PhoneUpdateType::Notify: {
-      const bool list_was_empty = model_.notification_count == 0;
-      storeNotification(static_cast<uint16_t>(n[0]), update.text_a,
-                        update.text_b, update.text_c);
+      const bool redraw_card = storeNotification(
+          static_cast<uint16_t>(n[0]), update.text_a, update.text_b,
+          update.text_c);
       if (n[1] == 1) {
         // New arrival: phone DND/silent mutes both vibration and tone;
         // otherwise vibration follows its own setting and quiet mode
@@ -1151,24 +1146,23 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
           peek_pending_ = true;
         }
       }
-      // An open, empty list says ALL CLEAR: redraw it, or Select would
-      // dismiss a notification that was never shown.
-      return list_was_empty && screen == WatchScreen::Notifications;
+      return redraw_card ||
+             (screen == WatchScreen::Notifications && ui_.isInside());
     }
     case PhoneUpdateType::NotifyClear:
       if (n[0] == 0) {
         model_.notification_count = 0;
         ui_.clampNotificationIndex(0);
-        return screen == WatchScreen::Notifications;
+        return screen == WatchScreen::Notifications && ui_.isInside();
       }
       return removeNotification(static_cast<uint16_t>(n[0])) &&
-             screen == WatchScreen::Notifications;
+             screen == WatchScreen::Notifications && ui_.isInside();
     case PhoneUpdateType::Call:
       if (n[0] == 1) {
         // Calls are the one phone event that deliberately takes the screen.
         model_.call_active = true;
         copyPhoneText(model_.call_caller, update.text_a);
-        if (!model_.quiet_mode && !model_.phone_dnd) {
+        if (!model_.phone_dnd && (model_.vibration_on || !model_.quiet_mode)) {
           alarm_.startCallAlert();
         }
         Serial.println(F("Incoming call."));
@@ -1187,7 +1181,7 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       copyPhoneText(model_.music_title, update.text_a);
       copyPhoneText(model_.music_artist, update.text_b);
       updateMusicPosition();
-      return screen == WatchScreen::Music;
+      return screen == WatchScreen::Music && ui_.isInside();
     case PhoneUpdateType::NextAlarm: {
       if (model_.next_alarm_utc == update.utc) {
         return false;
@@ -1205,14 +1199,18 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
         alarm_.cancelSnooze();
         Serial.println(F("Snooze taken over by the phone's alarm."));
       }
-      return screen == WatchScreen::Alarms;
+      return screen == WatchScreen::Clock ||
+             (screen == WatchScreen::Alarms && ui_.isInside());
     }
     case PhoneUpdateType::AlarmStop:
       return alarm_.stopFromPhone(Serial);
-    case PhoneUpdateType::Event:
+    case PhoneUpdateType::Event: {
+      const bool changed = model_.event_utc != update.utc ||
+                           strcmp(model_.event_title, update.text_a) != 0;
       model_.event_utc = update.utc;
       copyPhoneText(model_.event_title, update.text_a);
-      return false;
+      return changed && screen == WatchScreen::Clock;
+    }
     case PhoneUpdateType::Sun: {
       const bool changed = model_.sunrise_minutes != n[0] ||
                            model_.sunset_minutes != n[1];
@@ -1220,21 +1218,19 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       model_.sunset_minutes = static_cast<int16_t>(n[1]);
       return changed && screen == WatchScreen::Clock;
     }
-    case PhoneUpdateType::Phone: {
-      const bool dnd_changed = model_.phone_dnd != (n[2] != 0);
+    case PhoneUpdateType::Phone:
       model_.phone_dnd = n[2] != 0;
       if (model_.phone_dnd) {
         alarm_.stopCallAlert();
       }
-      return dnd_changed && screen == WatchScreen::Clock;
-    }
+      return false;
     case PhoneUpdateType::Settings:
       model_.vibration_on = n[0] != 0;
       model_.quiet_mode = n[1] != 0;
       if (n[2] >= 0) {
         model_.alert_tone = static_cast<uint8_t>(n[2]);
       }
-      if (model_.quiet_mode) {
+      if (model_.quiet_mode && !model_.vibration_on) {
         alarm_.stopCallAlert();
       }
       persistSettings();  // writes flash only if something changed
@@ -1256,7 +1252,9 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
           Serial.println(F("[WARN] Button layout not saved to flash."));
         }
         syncButtonCorners();
-        return screen == WatchScreen::Timer;
+        return (screen == WatchScreen::Timer && ui_.isInside()) ||
+               model_.call_active || model_.alarm_ringing ||
+               model_.ota_screen == OtaScreen::Confirm;
       }
       return false;
     }
@@ -1288,6 +1286,9 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       return true;
     case PhoneUpdateType::OtaAbort:
       return ota_.handleAbort(Serial);
+    case PhoneUpdateType::OtaReportAck:
+      ota_.acknowledgeBootReport(update.utc, Serial);
+      return false;
     case PhoneUpdateType::FindWatch:
       alarm_.startFindAlert(Serial);
       return false;
@@ -1295,6 +1296,7 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       model_.camera_state = static_cast<CameraState>(n[0]);
       model_.camera_number = static_cast<uint16_t>(n[1]);
       copyPhoneText(model_.camera_detail, update.text_a);
+      camera_state_since_ms_ = millis();
       Serial.print(F("Camera: phone state "));
       Serial.println(n[0]);
       return screen == WatchScreen::Camera && ui_.isInside();
@@ -1314,7 +1316,8 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       return false;
     case PhoneUpdateType::StepsReset:
       activity_.resetSteps(Serial);
-      return screen == WatchScreen::Activity;
+      return screen == WatchScreen::Clock ||
+             (screen == WatchScreen::Activity && ui_.isInside());
     default:
       return false;
   }
@@ -1437,7 +1440,29 @@ void WatchApplication::serviceFindPhone() {
   model_.find_phone_active = false;
   Serial.println(F("Find phone: phone has stopped ringing by now."));
   if (display_controller_.active() && !model_.notification_peek &&
-      (ui_.screen() == WatchScreen::FindPhone)) {
+      ui_.screen() == WatchScreen::FindPhone && ui_.isInside()) {
+    renderUi();
+  }
+}
+
+void WatchApplication::serviceCameraTimeout() {
+  uint32_t limit_ms = 0;
+  if (model_.camera_state == CameraState::Opening) {
+    limit_ms = CAMERA_OPEN_TIMEOUT_MS;
+  } else if (model_.camera_state == CameraState::Countdown) {
+    limit_ms = (static_cast<uint32_t>(model_.camera_number) + 6UL) * 1000UL;
+  } else {
+    return;
+  }
+  if (millis() - camera_state_since_ms_ < limit_ms) {
+    return;
+  }
+  model_.camera_state = CameraState::Error;
+  copyPhoneText(model_.camera_detail, "NO RESPONSE");
+  last_input_ms_ = millis();
+  Serial.println(F("Camera: phone did not respond."));
+  if (display_controller_.active() && !model_.notification_peek &&
+      ui_.screen() == WatchScreen::Camera && ui_.isInside()) {
     renderUi();
   }
 }
@@ -1896,11 +1921,12 @@ void WatchApplication::loop() {
   ble_.serviceAdvertising();
   model_.bluetooth_enabled = ble_.ready();
   model_.bluetooth_connected = ble_.connected();
+  servicePhoneLink();
   processPhoneUpdates();
   serviceNotificationPeek();
   serviceFindPhone();
+  serviceCameraTimeout();
   serviceScreenTimeout();
-  servicePhoneLink();
   log_transfer_.service(Serial);
   serviceBleTransport();
   if (ble_.takeBondChange()) {
@@ -1950,6 +1976,9 @@ void WatchApplication::loop() {
   }
   serviceUsb();
   if ((wake_events & WATCH_WAKE_BATTERY) != 0) {
+    if (diagnostics_.fuelGaugeReady()) {
+      fuel_gauge_.clearAlert();
+    }
     updateUiSensors();
   }
   if ((wake_events & WATCH_WAKE_BUTTON) != 0 || buttons_.needsService()) {

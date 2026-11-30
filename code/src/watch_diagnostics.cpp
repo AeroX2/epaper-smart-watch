@@ -32,7 +32,9 @@ void WatchDiagnostics::initializePeripherals() {
   // A sensor library must not be started on a dead bus or at an address that
   // does not answer: some of them wait for the device without a timeout.
   i2c_.recoverIfStormed();
-  if (!accelerometer_ready_) {
+  if (!accelerometer_ready_ &&
+      (i2c_.probe(BMA400_I2C_ADDRESS_DEFAULT) ||
+       i2c_.probe(BMA400_I2C_ADDRESS_SECONDARY))) {
     accelerometer_ready_ = accelerometer_.begin();
   }
   i2c_.recoverIfStormed();

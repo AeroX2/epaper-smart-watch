@@ -58,11 +58,13 @@ object CompanionPairing {
 
                 override fun onAssociationCreated(associationInfo: AssociationInfo) {
                     val mac = associationInfo.deviceMacAddress?.toString()?.uppercase(Locale.US)
-                    if (mac != null) onAssociated(activity, mac, associationInfo.id)
+                    if (mac != null) onAssociated(activity.applicationContext, mac, associationInfo.id)
                 }
 
                 override fun onFailure(error: CharSequence?) {
-                    onError(error?.toString() ?: "Pairing failed")
+                    if (!activity.isDestroyed && !activity.isFinishing) {
+                        onError(error?.toString() ?: "Pairing failed")
+                    }
                 }
             })
         } else {
@@ -74,13 +76,16 @@ object CompanionPairing {
                 }
 
                 override fun onFailure(error: CharSequence?) {
-                    onError(error?.toString() ?: "Pairing failed")
+                    if (!activity.isDestroyed && !activity.isFinishing) {
+                        onError(error?.toString() ?: "Pairing failed")
+                    }
                 }
             }, null)
         }
     }
 
     private fun launchChooser(activity: Activity, sender: IntentSender, onError: (String) -> Unit) {
+        if (activity.isDestroyed || activity.isFinishing) return
         try {
             activity.startIntentSenderForResult(sender, REQUEST_ASSOCIATE, null, 0, 0, 0)
         } catch (e: IntentSender.SendIntentException) {

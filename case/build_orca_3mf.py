@@ -3,20 +3,20 @@ chapter ring) into a ready-to-slice OrcaSlicer 3MF, case.3mf, from the STEP file
 case.FCStd (case.step, case-lid.step, case-usb-flap.step, case-chapter-*.step). The Snapmaker U1
 printer and filament settings are carried over from the existing case.3mf.
 
-Run with FreeCAD's Python:
-    "C:/Program Files/FreeCAD 1.1/bin/freecadcmd.exe" -c "exec(open(r'case/build_orca_3mf.py').read())"
+Run from the repository root with FreeCAD's Python:
+    freecadcmd -c "import runpy; runpy.run_path('case/build_orca_3mf.py')"
 """
 
 import os
+import tempfile
 import uuid
 import zipfile
-import xml.etree.ElementTree as ET
 
 import FreeCAD as App
 import MeshPart
 import Part
 
-HERE = r"C:\Users\James\Documents\git\epaper-smart-watch\case"
+HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "case.3mf")  # also the output: read first
 NAME = "case"
 OUT_3MF = os.path.join(HERE, NAME + ".3mf")
@@ -109,10 +109,10 @@ object_files = {
 }
 
 # Plate positions (Snapmaker U1 bed center ~135, 135)
-POS_CASE = (102.0, 135.0, case_sz[2] / 2.0)
-POS_LID = (168.0, 135.0, lid_sz[2] / 2.0)
-POS_FLAP = (135.0, 92.0, flap_sz[2] / 2.0)
-POS_CHAPTER = (135.0, 182.0, ch_sz[2] / 2.0)
+POS_CASE = (102.0, 135.0)
+POS_LID = (168.0, 135.0)
+POS_FLAP = (135.0, 92.0)
+POS_CHAPTER = (135.0, 182.0)
 
 # Note: In Orca/Bambu 3MF, object meshes sit at Z=0..H and build item transform translates them to (X, Y, 0).
 model_3d = f'''<?xml version="1.0" encoding="UTF-8"?>
@@ -282,14 +282,22 @@ keep_from_template = {
 with zipfile.ZipFile(TEMPLATE, "r") as ztpl:
     template_files = {name: ztpl.read(name) for name in ztpl.namelist() if name in keep_from_template}
 
-with zipfile.ZipFile(OUT_3MF, "w", zipfile.ZIP_DEFLATED) as zout:
-    for name, data in template_files.items():
-        zout.writestr(name, data)
-    zout.writestr("3D/3dmodel.model", model_3d)
-    zout.writestr("3D/_rels/3dmodel.model.rels", rels_3d)
-    zout.writestr("Metadata/model_settings.config", model_settings)
-    for path, data in object_files.items():
-        zout.writestr(path, data)
+tmp_fd, tmp_3mf = tempfile.mkstemp(prefix=".case-", suffix=".3mf.tmp", dir=HERE)
+os.close(tmp_fd)
+try:
+    with zipfile.ZipFile(tmp_3mf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for name, data in template_files.items():
+            zout.writestr(name, data)
+        zout.writestr("3D/3dmodel.model", model_3d)
+        zout.writestr("3D/_rels/3dmodel.model.rels", rels_3d)
+        zout.writestr("Metadata/model_settings.config", model_settings)
+        for path, data in object_files.items():
+            zout.writestr(path, data)
+    os.replace(tmp_3mf, OUT_3MF)
+except BaseException:
+    if os.path.exists(tmp_3mf):
+        os.unlink(tmp_3mf)
+    raise
 
 print("Wrote", OUT_3MF)
 print(f"  Case:    {case_sz[0]:.1f} x {case_sz[1]:.1f} x {case_sz[2]:.1f} mm  (extruder 2, fuzzy_skin=contour 0.08/0.2)")

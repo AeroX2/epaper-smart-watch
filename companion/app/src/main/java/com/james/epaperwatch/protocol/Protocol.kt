@@ -1,5 +1,6 @@
 package com.james.epaperwatch.protocol
 
+import java.util.Locale
 import java.util.UUID
 
 /** GATT layout and limits from PROTOCOL.md (v2). */
@@ -62,7 +63,6 @@ object Protocol {
     }
 
     // Firmware update over Bluetooth.
-    const val OTA_MIN_IMAGE_BYTES = 8
     const val OTA_MAX_IMAGE_BYTES = 761_856
     const val OTA_MAX_CHUNK = 240
     /**
@@ -151,7 +151,7 @@ object Out {
         listOf(
             utcSeconds.toString(),
             offsetSeconds.toString(),
-            transitionUtc.coerceIn(0L, Int.MAX_VALUE.toLong()).toString(),
+            (if (transitionUtc in 1L..Int.MAX_VALUE.toLong()) transitionUtc else 0L).toString(),
             offsetAfter.toString(),
         ),
         "TIME",
@@ -183,8 +183,8 @@ object Out {
                 "MUSIC",
                 listOf(
                     state.toString(),
-                    position.coerceAtLeast(0).toString(),
-                    duration.coerceAtLeast(0).toString(),
+                    position.coerceIn(0L, Int.MAX_VALUE.toLong()).toString(),
+                    duration.coerceIn(0L, Int.MAX_VALUE.toLong()).toString(),
                     t(title, 24),
                     t(artist, 24),
                 ),
@@ -234,7 +234,7 @@ object Out {
     fun camera(state: String, number: Int = 0, detail: String = "") =
         OutMessage(
             "CAMERA",
-            listOf(state, number.coerceIn(0, 9999).toString(), t(detail.uppercase(), 20)),
+            listOf(state, number.coerceIn(0, 9999).toString(), t(detail.uppercase(Locale.ROOT), 20)),
             "CAMERA",
         )
     fun request(what: String) = OutMessage("REQUEST", listOf(what), "REQUEST:$what")
@@ -251,6 +251,7 @@ object Out {
         )
     fun otaEnd() = OutMessage("OTA_END")
     fun otaAbort() = OutMessage("OTA_ABORT")
+    fun otaReportAck(crc32: Long) = OutMessage("OTA_REPORT_ACK", listOf(crc32.toString()))
 
     /** [log] is `POWER` or `CLIMATE`; records after [afterSeq] in notifications of [packet] bytes. */
     fun logBegin(log: String, afterSeq: Long, packet: Int) =

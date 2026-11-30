@@ -3,7 +3,6 @@ package com.james.epaperwatch.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,18 +13,23 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.james.epaperwatch.R
 import com.james.epaperwatch.WatchLinkService
 import com.james.epaperwatch.data.WatchState
-import com.james.epaperwatch.logs.LogBytes
 import com.james.epaperwatch.logs.LogKind
 import com.james.epaperwatch.logs.LogState
 import com.james.epaperwatch.logs.LogState.Phase
 import com.james.epaperwatch.logs.LogStore
 import com.james.epaperwatch.ota.OtaState
 import com.james.epaperwatch.protocol.Protocol
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,13 +46,21 @@ class LogDownloadActivity : Activity() {
 
     private lateinit var linkValue: TextView
     private val rows = HashMap<LogKind, Row>()
+    private data class DisplaySummary(val count: Int, val coverage: String)
+    private var summaries = emptyMap<LogKind, DisplaySummary>()
+    private var loadedRevision = -1L
+    private val scope = CoroutineScope(Dispatchers.Main.immediate + Job())
+    private var summaryJob: Job? = null
     private lateinit var progressBar: ProgressBar
     private lateinit var progressText: TextView
     private lateinit var statusText: TextView
     private lateinit var cancelButton: Button
 
-    /** The log whose CSV is being saved (kept across the document picker). */
+    /** The log whose CSV target is being picked (kept across the document picker). */
     private var saving: LogKind? = null
+    /** The log currently being exported to CSV off the main thread. */
+    private var exportingKind: LogKind? = null
+    private var activeDialog: AlertDialog? = null
 
     private class Row(
         val held: TextView,
@@ -67,8 +79,6 @@ class LogDownloadActivity : Activity() {
         ui = Ui(this)
         store = LogStore(this)
         saving = savedInstanceState?.getString(STATE_SAVING)?.let { LogKind.fromWire(it) }
-        window.statusBarColor = Ui.PAPER
-        window.navigationBarColor = Ui.PAPER
         setContentView(build())
     }
 
@@ -79,13 +89,23 @@ class LogDownloadActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        loadedRevision = -1L
         WatchState.addListener(stateListener)
         render()
     }
 
     override fun onStop() {
         WatchState.removeListener(stateListener)
+        summaryJob?.cancel()
+        summaryJob = null
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
+        scope.cancel()
+        super.onDestroy()
     }
 
     @Deprecated("Platform Activity result API")
@@ -110,7 +130,8 @@ class LogDownloadActivity : Activity() {
     }
 
     private fun pickCsvTarget(kind: LogKind) {
-        if (store.count(kind) == 0) return
+        if (exportingKind != null) return
+        if ((summaries[kind]?.count ?: 0) == 0) return
         saving = kind
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -130,30 +151,49 @@ class LogDownloadActivity : Activity() {
     private fun writeCsv(kind: LogKind, uri: Uri) {
         val app = applicationContext
         val main = Handler(Looper.getMainLooper())
+        exportingKind = kind
+        render()
         Thread {
             val message = try {
                 val written = app.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                     LogStore(app).writeCsv(kind, out)
                 }
-                if (written == null) "Could not open the file" else "Saved %,d records".format(written)
+                when (written) {
+                    null -> "Could not open the file"
+                    1 -> "Saved 1 record"
+                    else -> "Saved %,d records".format(written)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Could not write CSV", e)
                 "Could not save: ${e.message ?: e.javaClass.simpleName}"
             }
-            main.post { toast(message) }
+            main.post {
+                Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                if (!isDestroyed && !isFinishing) {
+                    exportingKind = null
+                    render()
+                }
+            }
         }.start()
     }
 
     private fun confirmDelete(kind: LogKind) {
-        AlertDialog.Builder(this)
+        val count = summaries[kind]?.count ?: 0
+        if (count == 0) return
+        val countText = if (count == 1) "1 record" else "%,d records".format(count)
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(this)
             .setTitle("Delete the phone's copy?")
             .setMessage(
-                "Removes the %,d records of the ${kind.title.lowercase()} kept on this phone. ".format(store.count(kind)) +
+                "Removes $countText of the ${kind.title.lowercase()} kept on this phone. " +
                     "The watch keeps its own copy; the next download fetches whatever it still has.",
             )
             .setPositiveButton("Delete") { _, _ ->
-                store.clear(kind)
-                render()
+                scope.launch {
+                    withContext(Dispatchers.IO) { store.clear(kind) }
+                    loadedRevision = -1L
+                    render()
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -167,6 +207,7 @@ class LogDownloadActivity : Activity() {
     // ------------------------------------------------------------------ rendering
 
     private fun render() {
+        refreshSummariesIfChanged()
         val service = WatchLinkService.instance
         val connected = service?.sessionActive == true
         val supported = service?.logsSupported == true
@@ -183,22 +224,24 @@ class LogDownloadActivity : Activity() {
         }
 
         for ((kind, row) in rows) {
-            val count = store.count(kind)
-            row.held.text = if (count == 0) "None" else "%,d records".format(count)
-            // Reading the first and last record opens the file: only when the copy changed
-            // (this runs several times a second during a download).
-            val cached = coverageCache[kind]
-            row.covers.text = if (cached != null && cached.first == count) {
-                cached.second
-            } else {
-                coverage(kind).also { coverageCache[kind] = count to it }
+            val summary = summaries[kind]
+            val count = summary?.count ?: 0
+            row.held.text = when {
+                summary == null -> "—"
+                count == 0 -> "None"
+                count == 1 -> "1 record"
+                else -> "%,d records".format(count)
             }
-            val canDownload = connected && supported && !busy && !OtaState.busy
-            setEnabled(row.download, canDownload)
-            row.download.text = if (busy && LogState.kind == kind) "Downloading…" else "Download from watch"
-            val canEdit = count > 0 && !(busy && LogState.kind == kind)
-            setEnabled(row.save, canEdit)
-            setEnabled(row.delete, canEdit)
+            row.covers.text = summary?.coverage ?: "—"
+            val exportingThis = exportingKind == kind
+            val downloadingThis = busy && LogState.kind == kind
+            val canDownload = connected && supported && !busy && !OtaState.busy && !exportingThis
+            ui.setEnabled(row.download, canDownload)
+            row.download.text = if (downloadingThis) "Downloading…" else "Download from watch"
+            val canEdit = count > 0 && !downloadingThis && !exportingThis
+            ui.setEnabled(row.save, canEdit)
+            row.save.text = if (exportingThis) "Saving…" else "Save as CSV…"
+            ui.setEnabled(row.delete, canEdit)
         }
 
         val showProgress = phase == Phase.REQUESTING || phase == Phase.RECEIVING
@@ -212,7 +255,7 @@ class LogDownloadActivity : Activity() {
             progressText.text = progressLine()
         }
 
-        statusText.setTextColor(if (phase == Phase.FAILED) Ui.ALERT else Ui.INK)
+        statusText.setTextColor(if (phase == Phase.FAILED) ui.alert else ui.ink)
         statusText.text = when (phase) {
             Phase.IDLE -> when {
                 !connected -> "Connect the watch to download its logs."
@@ -230,46 +273,60 @@ class LogDownloadActivity : Activity() {
         cancelButton.text = if (busy) "Cancel download" else "Dismiss"
     }
 
-    private fun setEnabled(button: Button, enabled: Boolean) {
-        button.isEnabled = enabled
-        button.alpha = if (enabled) 1f else 0.4f
+    private fun refreshSummariesIfChanged() {
+        val revision = LogStore.revision
+        if (revision == loadedRevision || summaryJob?.isActive == true) return
+        // Avoid repeated disk scans on 250 ms progress ticks once initial metadata is loaded.
+        if (loadedRevision != -1L && LogState.busy) return
+        summaryJob = scope.launch {
+            summaries = withContext(Dispatchers.IO) {
+                LogKind.entries.associateWith { kind ->
+                    val s = store.summary(kind)
+                    DisplaySummary(s.count, coverage(s))
+                }
+            }
+            loadedRevision = revision
+            summaryJob = null
+            render()
+        }
     }
 
     /** First and last record time, in the watch's local time (the records carry no zone). */
-    private fun coverage(kind: LogKind): String {
-        val first = store.firstRecord(kind)?.let(LogBytes::localEpoch) ?: return "—"
-        val last = store.lastRecord(kind)?.let(LogBytes::localEpoch) ?: return "—"
-        if (first == 0L || last == 0L) return "Watch clock was not set"
+    private fun coverage(summary: LogStore.Summary): String {
+        if (summary.count == 0) return "—"
+        val first = summary.firstEpoch ?: return "—"
+        val last = summary.lastEpoch ?: return "—"
+        if (first == 0L && last == 0L) return "Watch clock was not set"
         val format = SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
-        return format.format(Date(first * 1000)) + " – " + format.format(Date(last * 1000))
+        return when {
+            first == 0L -> "Until " + format.format(Date(last * 1000))
+            last == 0L -> "From " + format.format(Date(first * 1000))
+            else -> format.format(Date(first * 1000)) + " – " + format.format(Date(last * 1000))
+        }
     }
 
     private fun progressLine(): String {
         val line = StringBuilder()
-        line.append("%,d new records".format(LogState.received))
+        val n = LogState.received
+        line.append(if (n == 1) "1 new record" else "%,d new records".format(n))
         if (LogState.expected > 0) line.append(" of about %,d".format(LogState.expected))
         val speed = LogState.bytesPerSecond
         if (speed > 0) line.append(String.format(Locale.US, " · %.1f kB/s", speed / 1000.0))
         return line.toString()
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-
     // ------------------------------------------------------------------ layout
 
-    private fun build(): View {
-        val root = ui.column().apply {
-            setPadding(ui.dp(22), ui.dp(24), ui.dp(22), ui.dp(40))
-            setBackgroundColor(Ui.PAPER)
-        }
-        root.addView(ui.eyebrow("WATCH"))
-        root.addView(ui.label("Watch logs", 30).apply {
-            setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD))
-            setPadding(0, ui.dp(4), 0, ui.dp(8))
-        })
-        root.addView(ui.note(
+    private fun build(): View = ui.screen(
+        scrollId = R.id.logs_scroll,
+        eyebrow = "WATCH",
+        title = "Watch logs",
+        showBack = true,
+        onBack = { finish() },
+    ) {
+        addView(ui.note(
             "The watch writes a power record and a climate record every minute and keeps " +
                 "about three weeks of each. Download fetches the records this phone does not " +
                 "have yet. Save writes everything the phone holds as CSV, the same format as " +
@@ -277,32 +334,30 @@ class LogDownloadActivity : Activity() {
         ))
         val details = ui.column().apply { setPadding(0, ui.dp(8), 0, ui.dp(4)) }
         linkValue = ui.keyValue(details, "Watch")
-        root.addView(details)
+        addView(details)
 
-        addRow(root, LogKind.POWER, "Sleep, wakes, display and radio use")
-        addRow(root, LogKind.CLIMATE, "Temperature, humidity and movement")
+        addRow(this, LogKind.POWER, "Sleep, wakes, display and radio use")
+        addRow(this, LogKind.CLIMATE, "Temperature, humidity and movement")
 
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        progressBar = ProgressBar(this@LogDownloadActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, ui.dp(18), 0, ui.dp(4)) }
         }
-        root.addView(progressBar)
-        progressText = ui.label("", 12, Ui.MUTED, mono = true).apply { setLineSpacing(0f, 1.2f) }
-        root.addView(progressText)
+        addView(progressBar)
+        progressText = ui.label("", 12, ui.muted, mono = true).apply {
+            setLineSpacing(0f, 1.2f)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        addView(progressText)
         statusText = ui.label("", 14).apply {
             setPadding(0, ui.dp(12), 0, ui.dp(8))
             setLineSpacing(0f, 1.2f)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        root.addView(statusText)
+        addView(statusText)
         cancelButton = ui.button("Cancel download", primary = false) { cancelOrDismiss() }
-        root.addView(cancelButton)
-
-        return ScrollView(this).apply {
-            isFillViewport = true
-            setBackgroundColor(Ui.PAPER)
-            addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        addView(cancelButton)
     }
 
     private fun addRow(root: LinearLayout, kind: LogKind, subtitle: String) {

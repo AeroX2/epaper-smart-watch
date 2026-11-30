@@ -229,6 +229,12 @@ class GattLink(
         dropConnection(reason)
     }
 
+    /** Close the link and stop reconnecting until [kick] (e.g. incompatible watch protocol). */
+    fun stopIncompatible() {
+        teardown()
+        gaveUp = true
+    }
+
     /**
      * Android keeps the GATT database of a bonded watch across connections, so after a
      * firmware update that added a characteristic, discovery can still return the old list.

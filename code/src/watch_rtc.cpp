@@ -4,6 +4,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "stm32yyxx_ll_rcc.h"
+
 namespace {
 
 uint8_t parseTwo(const char* value) {
@@ -18,6 +20,16 @@ uint8_t compileMonth() {
     }
   }
   return 1;
+}
+
+uint8_t daysInMonth(uint16_t year, uint8_t month) {
+  static constexpr uint8_t DAYS[12] = {
+      31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (month == 2) {
+    const bool leap = (year % 4 == 0) && (year % 100 != 0 || year % 400 == 0);
+    return leap ? 29 : 28;
+  }
+  return DAYS[month - 1];
 }
 
 int64_t daysFromCivil(int32_t year, uint8_t month, uint8_t day) {
@@ -42,6 +54,9 @@ constexpr uint32_t OFFSET_MAGIC = 0x5A0FF5E7UL;
 
 bool WatchRtc::begin(Print& out) {
   HAL_PWR_EnableBkUpAccess();
+  if (!LL_RCC_LSE_IsEnabled()) {
+    LL_RCC_LSE_SetDriveCapability(LL_RCC_LSEDRIVE_MEDIUMHIGH);
+  }
   LL_RCC_LSE_Enable();
   const uint32_t lse_started = millis();
   while (!LL_RCC_LSE_IsReady() && millis() - lse_started < 1500) {
@@ -94,11 +109,14 @@ void WatchRtc::updateModel(WatchUiModel& model) {
 bool WatchRtc::setDateTime(uint16_t year, uint8_t month, uint8_t day,
                            uint8_t hour, uint8_t minute, uint8_t second) {
   if (!ready_ || year < 2000 || year > 2099 || month < 1 || month > 12 ||
-      day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+      day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 ||
+      second > 59) {
     return false;
   }
-  rtc_.setDate(day, month, static_cast<uint8_t>(year - 2000));
-  rtc_.setTime(hour, minute, second);
+  const int64_t seconds = daysFromCivil(year, month, day) * 86400 +
+                          static_cast<int64_t>(hour) * 3600 + minute * 60 +
+                          second;
+  rtc_.setEpoch(static_cast<time_t>(seconds));
   time_trusted_ = true;
   storeOffset();
   return true;
@@ -169,6 +187,10 @@ uint32_t WatchRtc::msUntilNextMinute() {
 
 void WatchRtc::restoreAfterBackupReset(time_t saved_epoch, uint32_t elapsed_ms,
                                        Print& out) {
+  HAL_PWR_EnableBkUpAccess();
+  if (!LL_RCC_LSE_IsEnabled()) {
+    LL_RCC_LSE_SetDriveCapability(LL_RCC_LSEDRIVE_MEDIUMHIGH);
+  }
   rtc_.setClockSource(lse_ready_ ? STM32RTC::LSE_CLOCK
                                  : STM32RTC::LSI_CLOCK);
   rtc_.begin(true, STM32RTC::HOUR_24);
@@ -187,10 +209,13 @@ void WatchRtc::print(Print& out) {
     out.println(F("[FAIL] RTC is not initialized"));
     return;
   }
+  const time_t now = rtc_.getEpoch();
+  struct tm local {};
+  gmtime_r(&now, &local);
   char value[32];
-  snprintf(value, sizeof(value), "%04u-%02u-%02u %02u:%02u:%02u",
-           2000U + rtc_.getYear(), rtc_.getMonth(), rtc_.getDay(),
-           rtc_.getHours(), rtc_.getMinutes(), rtc_.getSeconds());
+  snprintf(value, sizeof(value), "%04d-%02d-%02d %02d:%02d:%02d",
+           local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour,
+           local.tm_min, local.tm_sec);
   out.print(F("RTC (local): "));
   out.print(value);
   out.print(F("  UTC offset s: "));

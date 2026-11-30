@@ -49,6 +49,8 @@ void WatchActivity::begin(Print& out) {
   uint8_t activity_type = 0;
   if (hardware_activity_ready_ &&
       accelerometer_.readStepCount(sensor_step_baseline_, activity_type)) {
+    last_sensor_steps_ = sensor_step_baseline_;
+    has_last_sensor_steps_ = true;
     last_poll_ms_ = millis();
     out.println(F("[PASS] BMA400 step counter running (polled, no step IRQ)."));
   } else {
@@ -239,6 +241,10 @@ void WatchActivity::resetSteps(Print& out) {
   if (hardware_activity_ready_ &&
       accelerometer_.readStepCount(sensor_steps, activity_type)) {
     sensor_step_baseline_ = sensor_steps;
+    last_sensor_steps_ = sensor_steps;
+    has_last_sensor_steps_ = true;
+  } else if (has_last_sensor_steps_) {
+    sensor_step_baseline_ = last_sensor_steps_;
   }
   reported_step_baseline_ = 0;
   model_.steps = 0;
@@ -255,6 +261,8 @@ void WatchActivity::pollSteps() {
   uint32_t sensor_steps = 0;
   uint8_t activity_type = 0;
   if (accelerometer_.readStepCount(sensor_steps, activity_type)) {
+    last_sensor_steps_ = sensor_steps;
+    has_last_sensor_steps_ = true;
     const uint32_t delta =
         (sensor_steps - sensor_step_baseline_) & 0x00FFFFFFUL;
     model_.steps = reported_step_baseline_ + delta;

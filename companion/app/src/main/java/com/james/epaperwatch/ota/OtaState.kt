@@ -55,6 +55,7 @@ object OtaState {
     fun setPhase(phase: Phase, message: String) {
         this.phase = phase
         this.message = message
+        if (phase == Phase.DONE) selected = null
         WatchState.notifyChanged()
     }
 
@@ -71,9 +72,12 @@ object OtaState {
         WatchState.notifyChanged()
     }
 
-    /** Clear a finished result (used when the link service is not running). */
+    /** Clear a finished result and free any selected firmware bytes. */
     fun dismiss() {
-        if (!busy) setPhase(Phase.IDLE, "")
+        if (!busy) {
+            selected = null
+            setPhase(Phase.IDLE, "")
+        }
     }
 
     fun select(image: FirmwareImage?, error: String?) {

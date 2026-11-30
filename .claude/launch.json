@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "face-sim",
-      "runtimeExecutable": "C:/Users/James/.platformio/penv/Scripts/python.exe",
+      "runtimeExecutable": "python3",
       "runtimeArgs": [
         "-m",
         "http.server",

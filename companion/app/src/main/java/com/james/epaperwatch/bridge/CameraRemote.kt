@@ -74,6 +74,8 @@ object CameraRemote {
         }
     }
 
+    private val retryReady = Runnable { if (pixelMode) report("READY") }
+
     private fun current(): CameraActivity? = activity?.get()?.takeUnless { it.isFinishing }
 
     fun open(context: Context) {
@@ -111,6 +113,9 @@ object CameraRemote {
 
     fun close() {
         handler.removeCallbacks(openTimeout)
+        handler.removeCallbacks(retryReady)
+        beeper?.release()
+        beeper = null
         if (pixelMode) {
             handler.removeCallbacks(pixelTick)
             pixelCountdown = 0
@@ -164,6 +169,7 @@ object CameraRemote {
     }
 
     private fun pixelShutter(delay: Int) {
+        handler.removeCallbacks(retryReady)
         val service = PixelCameraShutter.instance
         if (service == null || !service.cameraInFront()) {
             report("CLOSED")
@@ -189,7 +195,8 @@ object CameraRemote {
         } else {
             report("ERROR", detail = "NO SHUTTER FOUND")
             // Let the next press try again.
-            handler.postDelayed({ if (pixelMode) report("READY") }, 2_000L)
+            handler.removeCallbacks(retryReady)
+            handler.postDelayed(retryReady, 2_000L)
         }
     }
 

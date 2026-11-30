@@ -48,6 +48,10 @@ void WatchPowerLog::clear(Print& out) {
     return;
   }
   const uint32_t erased = ring_.clear();
+  if (!ring_.available() || ring_.records() != 0) {
+    out.println(F("[WARN] Power log erase incomplete."));
+    return;
+  }
   out.print(F("Power log cleared ("));
   out.print(erased);
   out.println(F(" sectors)."));

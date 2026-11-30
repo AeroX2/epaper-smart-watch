@@ -296,6 +296,21 @@ void ET011TJ1::writeKwLine(uint8_t command, const uint8_t* row) {
   digitalWrite(cs_pin_, HIGH);
 }
 
+void ET011TJ1::writeKwSolidLine(uint8_t command, uint8_t fill_byte) {
+  if (command != 0) {
+    digitalWrite(dc_pin_, LOW);
+    digitalWrite(cs_pin_, LOW);
+    spi_.transfer(command, SPI_TRANSMITONLY);
+    digitalWrite(cs_pin_, HIGH);
+  }
+  digitalWrite(dc_pin_, HIGH);
+  digitalWrite(cs_pin_, LOW);
+  for (uint16_t i = 0; i < WIDTH / 8; ++i) {
+    spi_.transfer(fill_byte, SPI_TRANSMITONLY);
+  }
+  digitalWrite(cs_pin_, HIGH);
+}
+
 bool ET011TJ1::showFrameKw(const uint8_t* framebuffer,
                            const uint8_t* previous_framebuffer,
                            size_t stride_bytes, Print& out) {
@@ -304,7 +319,19 @@ bool ET011TJ1::showFrameKw(const uint8_t* framebuffer,
     out.println(F("[FAIL] Invalid ET011TJ1 KW framebuffer"));
     return false;
   }
+  return showFrameKwImpl(framebuffer, previous_framebuffer, stride_bytes, 0, 0,
+                         out);
+}
 
+bool ET011TJ1::showSolidKw(bool black, bool previous_black, Print& out) {
+  return showFrameKwImpl(nullptr, nullptr, 0, black ? 0xFF : 0x00,
+                         previous_black ? 0xFF : 0x00, out);
+}
+
+bool ET011TJ1::showFrameKwImpl(const uint8_t* framebuffer,
+                               const uint8_t* previous_framebuffer,
+                               size_t stride_bytes, uint8_t fill_byte,
+                               uint8_t previous_fill_byte, Print& out) {
   prepare();
   out.println(F("Display driver: captured KW update (DTM3 old / DTM4 new)"));
 
@@ -341,36 +368,47 @@ bool ET011TJ1::showFrameKw(const uint8_t* framebuffer,
   writeCommandData(CMD_DTMW, FULL_WINDOW, sizeof(FULL_WINDOW));
   spi_.beginTransaction(spi_settings_);
   for (uint16_t y = 0; y < HEIGHT; ++y) {
-    writeKwLine(y == 0 ? CMD_DTM3 : 0,
-                previous_framebuffer + static_cast<size_t>(y) * stride_bytes);
+    if (previous_framebuffer != nullptr) {
+      writeKwLine(y == 0 ? CMD_DTM3 : 0,
+                  previous_framebuffer + static_cast<size_t>(y) * stride_bytes);
+    } else {
+      writeKwSolidLine(y == 0 ? CMD_DTM3 : 0, previous_fill_byte);
+    }
   }
   spi_.endTransaction();
   out.println(F("KW: previous frame sent"));
 
   // New image: a one-line window, DTM4, then a one-byte DTM2 per line.
+  spi_.beginTransaction(spi_settings_);
   for (uint16_t y = 0; y < HEIGHT; ++y) {
     const uint8_t window[] = {
         0x00, static_cast<uint8_t>(y >> 8), static_cast<uint8_t>(y),
         0xEF, 0x00, 0x00,
     };
-    writeCommandData(CMD_DTMW, window, sizeof(window));
-    spi_.beginTransaction(spi_settings_);
-    writeKwLine(CMD_DTM4, framebuffer + static_cast<size_t>(y) * stride_bytes);
-    spi_.endTransaction();
+    writeCommandDataInTransaction(CMD_DTMW, window, sizeof(window));
+    uint8_t first = fill_byte;
+    if (framebuffer != nullptr) {
+      const uint8_t* row =
+          framebuffer + static_cast<size_t>(y) * stride_bytes;
+      writeKwLine(CMD_DTM4, row);
+      first = row[0];
+    } else {
+      writeKwSolidLine(CMD_DTM4, fill_byte);
+    }
     // The capture follows every line with a one-byte DTM2 write. That byte
     // is 2-bpp data for the first four pixels of the window, and the
     // captured 0x00 is four white pixels: it left a white strip down the
     // left edge wherever the image was black there. Send the line's own
     // first four pixels instead (11b = black, 00b = white with DDX = 0).
-    const uint8_t first = framebuffer[static_cast<size_t>(y) * stride_bytes];
     uint8_t line_start = 0;
     for (uint8_t pixel = 0; pixel < 4; ++pixel) {
       if ((first & (0x80U >> pixel)) != 0) {
         line_start |= static_cast<uint8_t>(0x03U << (6 - 2 * pixel));
       }
     }
-    writeCommandData(CMD_DTM2, &line_start, 1);
+    writeCommandDataInTransaction(CMD_DTM2, &line_start, 1);
   }
+  spi_.endTransaction();
   out.println(F("KW: new frame sent"));
 
   writeCommandData(CMD_LUT_20, ET011VendorReference::KW_LUT_20,
@@ -572,8 +610,19 @@ void ET011TJ1::holdInReset() {
   digitalWrite(dc_pin_, LOW);
   digitalWrite(reset_pin_, LOW);
   if (prepared_) {
+    if (miso_hook_ != nullptr) {
+      miso_hook_(true);
+    }
     spi_.end();
+    if (unused_miso_set_) {
+      pinMode(unused_miso_pin_, INPUT_PULLUP);
+    }
+    if (miso_hook_ != nullptr) {
+      miso_hook_(false);
+    }
     prepared_ = false;
+  } else if (unused_miso_set_) {
+    pinMode(unused_miso_pin_, INPUT_PULLUP);
   }
   // SPI.end() leaves SCK/MOSI configured for a peripheral that is now off,
   // i.e. floating into the controller: drive them low. Take the pull-down
@@ -598,10 +647,9 @@ void ET011TJ1::writeCommand(uint8_t command) {
   spi_.endTransaction();
 }
 
-void ET011TJ1::writeCommandData(uint8_t command, const uint8_t* data,
-                               size_t length) {
-  spi_.beginTransaction(spi_settings_);
-
+void ET011TJ1::writeCommandDataInTransaction(uint8_t command,
+                                             const uint8_t* data,
+                                             size_t length) {
   // The ET011TJ1 samples DC for an entire CSB assertion. Command and data
   // therefore require separate CSB pulses; changing DC while CSB is low makes
   // the following parameter bytes decode as commands.
@@ -616,6 +664,12 @@ void ET011TJ1::writeCommandData(uint8_t command, const uint8_t* data,
     spi_.transfer(data[i], SPI_TRANSMITONLY);
   }
   digitalWrite(cs_pin_, HIGH);
+}
+
+void ET011TJ1::writeCommandData(uint8_t command, const uint8_t* data,
+                                size_t length) {
+  spi_.beginTransaction(spi_settings_);
+  writeCommandDataInTransaction(command, data, length);
   spi_.endTransaction();
 }
 

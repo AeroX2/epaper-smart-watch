@@ -169,6 +169,29 @@ constexpr int16_t REEDS[][3] = {
 };
 }  // namespace lake
 
+// Time-of-day step for the lake clock: 0 day, 1-2 light dusk/dawn,
+// 3-4 dark dusk/dawn, 5 night. Steps >= 3 invert the face (white on black).
+uint8_t lakeTwilightStep(const WatchUiModel& model) {
+  const int16_t now = static_cast<int16_t>(model.hour * 60 + model.minute);
+  const int16_t rise = model.sunrise_minutes;
+  const int16_t set = model.sunset_minutes;
+  const int16_t T = lake::TWILIGHT_MINUTES;
+  if (now < rise) {
+    const int16_t before = rise - now;
+    return before > 3 * T ? 5 : before > 2 * T ? 4 : before > T ? 3 : 2;
+  }
+  if (now < rise + T) {
+    return 1;
+  }
+  const int16_t after = now - set;
+  return after >= 3 * T   ? 5
+         : after >= 2 * T ? 4
+         : after >= T     ? 3
+         : after >= 0     ? 2
+         : after >= -T    ? 1
+                          : 0;
+}
+
 // Notification pop-up layout (code/tools/face_sim, "Notification pop-up").
 // Text is placed by the row where its capitals start, and every line is only
 // as wide as the round panel allows at its height.
@@ -180,8 +203,8 @@ constexpr int16_t TITLE_LINE_HEIGHT = 22;
 constexpr int16_t GAP_AFTER_TITLE = 10;
 constexpr int16_t BODY_LINE_HEIGHT = 25;
 constexpr int16_t BOTTOM = 216;  // nothing is drawn below this row
-// The Messages card keeps the rows below this for its footer.
-constexpr int16_t CARD_BOTTOM = 206;  // the Messages card, a little higher
+// The Messages card reserves the space below this for its DISMISS footer.
+constexpr int16_t CARD_BOTTOM = 206;
 constexpr int16_t MARGIN = 6;    // kept clear of the round edge
 constexpr float RADIUS = 118.0f;
 constexpr uint8_t MAX_LINES = 8;
@@ -197,21 +220,34 @@ struct Layout {
   uint8_t count;
 };
 
+// Shared across all screens (only one screen renders at a time).
+Layout scratch_a;
+Layout scratch_b;
+
 const BitmapGlyph& glyphOf(const BitmapFont& font, char value) {
   uint8_t character = static_cast<uint8_t>(value);
   if (character < font.first_character || character > font.last_character) {
-    character = '?';
+    character = (font.first_character <= '?' && '?' <= font.last_character)
+                    ? '?'
+                    : font.first_character;
   }
   return font.glyphs[character - font.first_character];
 }
 
-int16_t capHeight(const BitmapFont& font) {
-  return glyphOf(font, 'H').height;
+const BitmapGlyph& capGlyph(const BitmapFont& font) {
+  const char sample =
+      (font.first_character <= 'H' && 'H' <= font.last_character) ? 'H' : '0';
+  return glyphOf(font, sample);
 }
 
-// Distance from the y passed to fontText to the top of the capitals.
+int16_t capHeight(const BitmapFont& font) {
+  return capGlyph(font).height;
+}
+
+// Distance from the y passed to fontText to the top of the capitals (or digits
+// for numeral-only fonts).
 int16_t capOffset(const BitmapFont& font) {
-  return static_cast<int16_t>(font.ascent + glyphOf(font, 'H').y_offset);
+  return static_cast<int16_t>(font.ascent + capGlyph(font).y_offset);
 }
 
 int16_t spanWidth(const BitmapFont& font, const char* value, size_t length) {
@@ -564,11 +600,7 @@ int16_t MonochromeCanvas::fontTextWidth(const BitmapFont& font,
   }
   int16_t width = 0;
   while (*value != '\0') {
-    uint8_t character = static_cast<uint8_t>(*value++);
-    if (character < font.first_character || character > font.last_character) {
-      character = '?';
-    }
-    width += font.glyphs[character - font.first_character].x_advance;
+    width += peek::glyphOf(font, *value++).x_advance;
   }
   return width;
 }
@@ -580,12 +612,7 @@ void MonochromeCanvas::fontText(const BitmapFont& font, const char* value,
   }
   const int16_t baseline = y + font.ascent;
   while (*value != '\0') {
-    uint8_t character = static_cast<uint8_t>(*value++);
-    if (character < font.first_character || character > font.last_character) {
-      character = '?';
-    }
-    const BitmapGlyph& glyph =
-        font.glyphs[character - font.first_character];
+    const BitmapGlyph& glyph = peek::glyphOf(font, *value++);
     const uint8_t row_bytes = static_cast<uint8_t>((glyph.width + 7) / 8);
     for (uint8_t row = 0; row < glyph.height; ++row) {
       for (uint8_t column = 0; column < glyph.width; ++column) {
@@ -679,8 +706,14 @@ WatchUiAction WatchUi::previous(WatchUiModel& model) {
     return WatchUiAction::None;
   }
   if (screen_ == WatchScreen::Timer && !model.timer_running) {
-    const uint32_t minutes = model.timer_remaining_seconds / 60;
-    model.timer_remaining_seconds = (minutes > 1 ? minutes - 1 : 60) * 60;
+    const uint32_t seconds = model.timer_remaining_seconds;
+    const uint32_t minutes = seconds / 60;
+    if (seconds % 60 != 0 && minutes > 0) {
+      model.timer_remaining_seconds = minutes * 60;
+    } else {
+      model.timer_remaining_seconds = (minutes > 1 ? minutes - 1 : 60) * 60;
+    }
+    timer_total_seconds_ = model.timer_remaining_seconds;
     return WatchUiAction::TimerChanged;
   }
   if (screen_ == WatchScreen::Music) {
@@ -721,6 +754,7 @@ WatchUiAction WatchUi::next(WatchUiModel& model) {
   if (screen_ == WatchScreen::Timer && !model.timer_running) {
     const uint32_t minutes = model.timer_remaining_seconds / 60;
     model.timer_remaining_seconds = (minutes < 60 ? minutes + 1 : 1) * 60;
+    timer_total_seconds_ = model.timer_remaining_seconds;
     return WatchUiAction::TimerChanged;
   }
   if (screen_ == WatchScreen::Music) {
@@ -768,6 +802,7 @@ void WatchUi::showScreen(WatchScreen screen) {
 
 WatchUiAction WatchUi::select(WatchUiModel& model) {
   if (screen_ == WatchScreen::Clock) {
+    // Select on the clock face opens the app launcher.
     screen_ = WatchScreen::Notifications;
     inside_ = false;
     return WatchUiAction::None;
@@ -806,6 +841,11 @@ WatchUiAction WatchUi::select(WatchUiModel& model) {
     case WatchScreen::Timer:
       if (!model.timer_running && model.timer_remaining_seconds == 0) {
         model.timer_remaining_seconds = 5 * 60;
+        timer_total_seconds_ = model.timer_remaining_seconds;
+      } else if (!model.timer_running &&
+                 (timer_total_seconds_ == 0 ||
+                  model.timer_remaining_seconds > timer_total_seconds_)) {
+        timer_total_seconds_ = model.timer_remaining_seconds;
       }
       model.timer_running = !model.timer_running;
       return WatchUiAction::TimerChanged;
@@ -866,7 +906,8 @@ uint16_t WatchUi::view(const WatchUiModel& model) const {
     return 0x100;
   }
   if (model.ota_screen != OtaScreen::None && !model.alarm_ringing) {
-    return 0x101;
+    return static_cast<uint16_t>(0x110 +
+                                 static_cast<uint16_t>(model.ota_screen));
   }
   if (model.notification_peek && model.notification_count > 0 &&
       !model.alarm_ringing) {
@@ -874,6 +915,9 @@ uint16_t WatchUi::view(const WatchUiModel& model) const {
   }
   if (screen_ != WatchScreen::Clock && !inside_) {
     return 0x103;  // the launcher, whichever app is selected
+  }
+  if (screen_ == WatchScreen::Clock) {
+    return lakeTwilightStep(model) >= 3 ? 0x80 : 0x00;
   }
   return static_cast<uint16_t>(screen_);
 }
@@ -950,8 +994,34 @@ uint8_t WatchUi::notificationIndex() const {
   return notification_index_;
 }
 
-void WatchUi::setNotificationIndex(uint8_t index) {
-  notification_index_ = index;
+bool WatchUi::storeNotification(WatchUiModel& model,
+                                const WatchNotification& item) {
+  auto& items = model.notifications;
+  const uint8_t count = model.notification_count;
+  const bool viewing = screen_ == WatchScreen::Notifications && inside_;
+  const bool had_card = viewing && notification_index_ < count;
+  const uint16_t shown_id = had_card ? items[notification_index_].id : 0;
+  uint8_t insert_at = 0;
+  while (insert_at < count && items[insert_at].id != item.id) {
+    ++insert_at;
+  }
+  if (insert_at == count && count < WatchUiModel::MAX_NOTIFICATIONS) {
+    ++model.notification_count;
+  }
+  if (insert_at == WatchUiModel::MAX_NOTIFICATIONS) {
+    --insert_at;  // evict the oldest
+  }
+  memmove(items + 1, items, insert_at * sizeof(item));
+  items[0] = item;
+  notification_index_ = 0;
+  if (!had_card || shown_id == item.id) {
+    return viewing;
+  }
+  while (notification_index_ + 1 < model.notification_count &&
+         items[notification_index_].id != shown_id) {
+    ++notification_index_;
+  }
+  return items[notification_index_].id != shown_id;
 }
 
 void WatchUi::clampNotificationIndex(uint8_t count) {
@@ -989,22 +1059,7 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   const int16_t now = static_cast<int16_t>(model.hour * 60 + model.minute);
   const int16_t rise = model.sunrise_minutes;
   const int16_t set = model.sunset_minutes;
-  const int16_t T = TWILIGHT_MINUTES;
-  uint8_t step = 0;
-  if (now < rise) {
-    const int16_t before = rise - now;
-    step = before > 3 * T ? 5 : before > 2 * T ? 4 : before > T ? 3 : 2;
-  } else if (now < rise + T) {
-    step = 1;
-  } else {
-    const int16_t after = now - set;
-    step = after >= 3 * T   ? 5
-           : after >= 2 * T ? 4
-           : after >= T     ? 3
-           : after >= 0     ? 2
-           : after >= -T    ? 1
-                            : 0;
-  }
+  const uint8_t step = lakeTwilightStep(model);
   const bool night = step >= 3;  // inverted: white on black
   const bool ink = !night;       // "black" argument for foreground drawing
   const bool paper = night;      // and for drawing on the shore band
@@ -1051,15 +1106,18 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
         floorf(S - 2.0f - ARC_HEIGHT * lift + 0.5f));
     body_visible = true;
   };
-  if (!night && now >= rise && now <= set) {
+  if (!night && now >= rise && now <= set && set > rise) {
     place_on_arc(static_cast<float>(now - rise) / (set - rise));
     canvas_.fillCircle(body_x, body_y, SUN_RADIUS, true);
     canvas_.fillCircle(body_x, body_y, SUN_RADIUS - 2, false);
   } else if (step == 5) {
     const int16_t night_length = 1440 - (set - rise);
-    place_on_arc(static_cast<float>((now - set + 1440) % 1440) / night_length);
-    canvas_.fillCircle(body_x, body_y, SUN_RADIUS, false);
-    canvas_.fillCircle(body_x + 4, body_y - 3, SUN_RADIUS - 1, true);
+    if (night_length > 0) {
+      place_on_arc(static_cast<float>((now - set + 1440) % 1440) /
+                   night_length);
+      canvas_.fillCircle(body_x, body_y, SUN_RADIUS, false);
+      canvas_.fillCircle(body_x + 4, body_y - 3, SUN_RADIUS - 1, true);
+    }
   }
 
   // ---- mountains, water
@@ -1337,7 +1395,7 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     }
     if (buffer[0] != '\0') {
       // Up to two lines; a long title is cut with "..." on the second.
-      static peek::Layout layout;
+      peek::Layout& layout = peek::scratch_a;
       layout.count = 0;
       const BitmapFont& font = WatchAssets::LakeNext16;
       const int16_t cap = peek::capHeight(font);
@@ -1354,7 +1412,7 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
                          static_cast<int16_t>(cap + 6), !ink);
         canvas_.fontText(font, line.text, left,
                          line.top - peek::capOffset(font), ink);
-        if (i == 0) {
+        if (i == 0 && strlen(line.text) > 8) {
           const int16_t bullet = static_cast<int16_t>(
               left + peek::spanWidth(font, line.text, 5) +
               peek::spanWidth(font, "   ", 3) / 2 - 1);
@@ -1376,7 +1434,7 @@ void WatchUi::drawLauncher(const WatchUiModel& model) {
     current = static_cast<int16_t>(screen_);
   }
 
-  // A grid of app tiles, three across and two down: the top buttons step
+  // A grid of app tiles, three across and two down: Next and Previous step
   // through them, and stepping past either end of a page lands on the
   // neighbouring page. The selected tile is filled; its name is underneath
   // and dots show the page.
@@ -1466,19 +1524,54 @@ void WatchUi::drawTitle(const char* title) {
       peek::chord(20, 15));
 }
 
+void WatchUi::drawCornerHint(const char* text, uint8_t corner, bool black) {
+  textAt(WatchAssets::LakeReading18, text, (corner & 1U) != 0 ? 162 : 78,
+         corner >= 2 ? 178 : 66, black);
+}
+
 void WatchUi::drawRim(uint16_t permille) {
   using Shade = MonochromeCanvas::Shade;
-  constexpr int16_t STEPS = 1440;  // quarter-degree steps
-  const int16_t done = static_cast<int16_t>(
-      static_cast<int32_t>(permille > 1000 ? 1000 : permille) * STEPS / 1000);
-  for (int16_t step = 0; step < STEPS; ++step) {
-    const float angle = step * (6.2831853f / STEPS);
-    const float sine = sinf(angle);
-    const float cosine = cosf(angle);
-    for (int16_t radius = 111; radius <= 116; ++radius) {
-      const int16_t x = static_cast<int16_t>(lroundf(120.0f + radius * sine));
-      const int16_t y = static_cast<int16_t>(lroundf(120.0f - radius * cosine));
-      if (step < done) {
+  const uint16_t clamped = permille > 1000 ? 1000 : permille;
+  const float angle = clamped * (6.2831853f / 1000.0f);
+  const float cosine = cosf(angle);
+  const float sine = sinf(angle);
+  // Annulus r = 110.5..116.5 (matches r = 111..116 rounded to pixels): visit
+  // every pixel once so there are no gaps and dither never nibbles the filled
+  // arc edge.
+  constexpr int32_t INNER_SQ = 12211;
+  constexpr int32_t OUTER_SQ = 13572;
+  for (int16_t y = 3; y <= 237; ++y) {
+    const int32_t dy = y - 120;
+    const int32_t dy_sq = dy * dy;
+    if (dy_sq > OUTER_SQ) {
+      continue;
+    }
+    const int16_t x_outer =
+        static_cast<int16_t>(sqrtf(static_cast<float>(OUTER_SQ - dy_sq)));
+    const int16_t x_inner =
+        dy_sq < INNER_SQ
+            ? static_cast<int16_t>(sqrtf(static_cast<float>(INNER_SQ - dy_sq)))
+            : -1;
+    for (int16_t dx = -x_outer; dx <= x_outer; ++dx) {
+      if (dx > -x_inner && dx < x_inner) {
+        dx = static_cast<int16_t>(x_inner - 1);
+        continue;
+      }
+      const int32_t d_sq = dx * dx + dy_sq;
+      if (d_sq < INNER_SQ || d_sq > OUTER_SQ) {
+        continue;
+      }
+      bool filled = false;
+      if (clamped >= 1000) {
+        filled = true;
+      } else if (clamped > 0) {
+        const bool past_ray =
+            static_cast<float>(dx) * cosine + static_cast<float>(dy) * sine <=
+            0.0f;
+        filled = clamped <= 500 ? (dx >= 0 && past_ray) : (dx >= 0 || past_ray);
+      }
+      const int16_t x = static_cast<int16_t>(120 + dx);
+      if (filled) {
         canvas_.pixel(x, y, true);
       } else {
         canvas_.shadeRect(x, y, 1, 1, Shade::Dither25);
@@ -1515,51 +1608,6 @@ void WatchUi::drawProgress(int16_t x, int16_t y, int16_t width,
   canvas_.fillRect(x + 2, y + 2, fill, height - 4);
 }
 
-void WatchUi::drawWrappedText(const BitmapFont& font, const char* text,
-                              int16_t center_x, int16_t y, int16_t max_width,
-                              uint8_t max_lines, int16_t line_height) {
-  if (text == nullptr) {
-    return;
-  }
-  const char* cursor = text;
-  for (uint8_t line = 0; line < max_lines; ++line) {
-    while (*cursor == ' ') {
-      ++cursor;
-    }
-    if (*cursor == '\0') {
-      return;
-    }
-    const int16_t line_y = static_cast<int16_t>(y + line * line_height);
-    if (line + 1 == max_lines) {
-      canvas_.centeredFittedFontText(font, cursor, center_x, line_y,
-                                     max_width);
-      return;
-    }
-    // Grow the line one character at a time, remembering the last word end
-    // that still fits; a single over-long word is hard-broken.
-    char buffer[64]{};
-    size_t length = 0;
-    size_t fit = 0;
-    while (cursor[length] != '\0' && length < sizeof(buffer) - 1) {
-      buffer[length] = cursor[length];
-      buffer[length + 1] = '\0';
-      if (canvas_.fontTextWidth(font, buffer) > max_width) {
-        break;
-      }
-      ++length;
-      if (cursor[length] == ' ' || cursor[length] == '\0') {
-        fit = length;
-      }
-    }
-    if (fit == 0) {
-      fit = length > 0 ? length : 1;
-    }
-    buffer[fit] = '\0';
-    canvas_.centeredFontText(font, buffer, center_x, line_y);
-    cursor += fit;
-  }
-}
-
 void WatchUi::drawNotifications(const WatchUiModel& model) {
   if (model.notification_count == 0) {
     drawTitle("MESSAGES");
@@ -1577,6 +1625,7 @@ void WatchUi::drawNotifications(const WatchUiModel& model) {
              model.notification_count);
   }
   drawNotification(notification, peek::CARD_BOTTOM, counter);
+  textAt(WatchAssets::Ui16, "DISMISS", 120, 211);
 }
 
 // The newest notification, shown briefly over whatever screen is current
@@ -1607,9 +1656,8 @@ void WatchUi::drawNotification(const WatchNotification& notification,
       small, app, 120, peek::APP_TOP - peek::capOffset(small),
       peek::chord(peek::APP_TOP, peek::capHeight(small) + 4));
 
-  // Static: two layouts are about 1 KB, too much for the stack.
-  static peek::Layout base;
-  static peek::Layout moved;
+  peek::Layout& base = peek::scratch_a;
+  peek::Layout& moved = peek::scratch_b;
   peek::layout(base, notification, peek::TITLE_TOP, bottom);
   const peek::Layout* chosen = &base;
   if (base.count > 0) {
@@ -1636,32 +1684,40 @@ void WatchUi::drawNotification(const WatchNotification& notification,
 }
 
 void WatchUi::drawCall(const WatchUiModel& model) {
-  canvas_.centeredFontText(WatchAssets::Ui16, "INCOMING CALL", 120, 30);
-  canvas_.line(60, 56, 180, 56);
-  drawWrappedText(WatchAssets::Bold22,
-                  model.call_caller[0] != '\0' ? model.call_caller : "UNKNOWN",
-                  120, 76, 196, 2, 28);
-  canvas_.line(60, 146, 180, 146);
-  canvas_.centeredFontText(WatchAssets::Ui16, "SELECT  REJECT", 120, 160);
-  canvas_.centeredFontText(WatchAssets::Ui16, "BACK  HIDE", 120, 182);
+  drawTitle("INCOMING CALL");
+  canvas_.line(60, 44, 180, 44);
+  peek::Layout& caller = peek::scratch_a;
+  caller.count = 0;
+  const uint8_t lines = peek::wrap(
+      caller, WatchAssets::Bold22,
+      model.call_caller[0] != '\0' ? model.call_caller : "UNKNOWN", 96, 26, 2,
+      4, 16);
+  const int16_t shift = lines == 1 ? 12 : 0;
+  for (uint8_t i = 0; i < caller.count; ++i) {
+    textAt(WatchAssets::Bold22, caller.lines[i].text, 120,
+           static_cast<int16_t>(caller.lines[i].top + shift));
+  }
+  canvas_.line(60, 158, 180, 158);
+  drawCornerHint("HIDE", model.home_corner);
+  drawCornerHint("REJECT", model.select_corner);
 }
 
 void WatchUi::drawOta(const WatchUiModel& model) {
   char buffer[32];
   switch (model.ota_screen) {
     case OtaScreen::Confirm:
-      canvas_.centeredFontText(WatchAssets::Ui16, "FIRMWARE UPDATE", 120, 30);
-      canvas_.line(60, 56, 180, 56);
+      drawTitle("FIRMWARE UPDATE");
+      canvas_.line(60, 44, 180, 44);
       canvas_.centeredFittedFontText(
           WatchAssets::Bold22,
           model.ota_version[0] != '\0' ? model.ota_version : "NEW VERSION",
-          120, 70, 190);
+          120, 96 - peek::capOffset(WatchAssets::Bold22), 190);
       snprintf(buffer, sizeof(buffer), "%lu KB",
                static_cast<unsigned long>((model.ota_size + 1023UL) / 1024UL));
-      canvas_.centeredFontText(WatchAssets::Ui16, buffer, 120, 104);
-      canvas_.line(60, 146, 180, 146);
-      canvas_.centeredFontText(WatchAssets::Ui16, "SELECT  INSTALL", 120, 160);
-      canvas_.centeredFontText(WatchAssets::Ui16, "BACK  DECLINE", 120, 182);
+      textAt(WatchAssets::Ui16, buffer, 120, 126);
+      canvas_.line(60, 158, 180, 158);
+      drawCornerHint("DECLINE", model.home_corner);
+      drawCornerHint("INSTALL", model.select_corner);
       break;
     case OtaScreen::Progress:
       canvas_.centeredFontText(WatchAssets::Ui16, "RECEIVING UPDATE", 120, 34);
@@ -1694,8 +1750,8 @@ void WatchUi::drawOta(const WatchUiModel& model) {
 }
 
 void WatchUi::drawTimer(const WatchUiModel& model) {
-  // Remember what a run started from, for the rim.
-  if (!model.timer_running || timer_total_seconds_ == 0 ||
+  // Remember what a run started from, for the rim (do not overwrite on pause).
+  if (timer_total_seconds_ == 0 ||
       model.timer_remaining_seconds > timer_total_seconds_) {
     timer_total_seconds_ = model.timer_remaining_seconds;
   }
@@ -1713,22 +1769,16 @@ void WatchUi::drawTimer(const WatchUiModel& model) {
            static_cast<unsigned long>(minutes),
            static_cast<unsigned long>(seconds));
   textAt(WatchAssets::LakeClock62, buffer, 120, running ? 88 : 104);
-  // What each button does, shown by that button wherever the layout puts
-  // it.
-  const auto hint = [this](const char* text, uint8_t corner) {
-    textAt(WatchAssets::LakeReading18, text, (corner & 1U) != 0 ? 170 : 70,
-           corner >= 2 ? 184 : 64);
-  };
   if (running) {
     snprintf(buffer, sizeof(buffer), "OF %lu MIN",
              static_cast<unsigned long>((timer_total_seconds_ + 59) / 60));
     textAt(WatchAssets::Ui16, buffer, 120, 142);
-    hint("PAUSE", model.select_corner);
+    drawCornerHint("PAUSE", model.select_corner);
   } else {
     // Next adds a minute and Previous takes one off.
-    hint("+1", model.next_corner);
-    hint("-1", model.previous_corner);
-    hint("START", model.select_corner);
+    drawCornerHint("+1", model.next_corner);
+    drawCornerHint("-1", model.previous_corner);
+    drawCornerHint("START", model.select_corner);
     textAt(WatchAssets::Ui16,
            model.timer_remaining_seconds == 0 ? "DONE" : "MINUTES", 120, 158);
   }
@@ -1797,16 +1847,11 @@ void WatchUi::drawRinging(const WatchUiModel& model) {
   textAt(WatchAssets::LakeClock62, buffer, 120, 96, false);
   textAt(WatchAssets::Ui16, timer ? "TIME'S UP" : "WAKE UP", 120, 152, false);
 
-  // Labels by the buttons (corners as in ButtonCorner).
-  const auto label = [this](const char* text, uint8_t corner) {
-    textAt(WatchAssets::LakeReading18, text, (corner & 1U) != 0 ? 166 : 74,
-           corner >= 2 ? 186 : 58, false);
-  };
   if (timer) {
     textAt(WatchAssets::Ui16, "ANY BUTTON STOPS", 120, 186, false);
   } else {
-    label("STOP", model.home_corner);
-    label("SNOOZE", model.select_corner);
+    drawCornerHint("STOP", model.home_corner, false);
+    drawCornerHint("SNOOZE", model.select_corner, false);
   }
 }
 
@@ -1824,7 +1869,7 @@ void WatchUi::drawMusic(const WatchUiModel& model) {
   }
 
   // Title on up to two lines, then the artist.
-  static peek::Layout title;
+  peek::Layout& title = peek::scratch_a;
   title.count = 0;
   const uint8_t lines =
       peek::wrap(title, WatchAssets::Bold22, model.music_title, 60, 21, 2, 4);
@@ -2079,7 +2124,10 @@ void WatchUi::drawSettings(const WatchUiModel& model) {
     if (selected) {
       drawPill(26, top - 6, 188, 26);
     }
-    leftTextAt(WatchAssets::Ui16, LABELS[index], LABEL_X, top + 2, !selected);
+    const char* label = (index == SETTING_FORGET_PHONE && forget_armed_)
+                            ? "FORGET PHONE?"
+                            : LABELS[index];
+    leftTextAt(WatchAssets::Ui16, label, LABEL_X, top + 2, !selected);
     const char* value = nullptr;
     switch (index) {
       case SETTING_BLUETOOTH:
@@ -2109,7 +2157,7 @@ void WatchUi::drawSettings(const WatchUiModel& model) {
         }
         break;
       case SETTING_FORGET_PHONE:
-        value = !model.phone_bonded ? "--" : forget_armed_ ? "SURE?" : "";
+        value = !model.phone_bonded ? "--" : forget_armed_ ? "YES" : "";
         break;
       default:
         break;

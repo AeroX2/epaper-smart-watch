@@ -1,0 +1,13 @@
+<resources>
+    <color name="paper">#141614</color>
+    <color name="card">#1E211E</color>
+    <color name="ink">#E8ECE6</color>
+    <color name="muted">#A2AAA0</color>
+    <color name="line">#272B27</color>
+    <color name="cobalt">#3B6FD4</color>
+    <color name="cobalt_text">#7AA2F7</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="alert">#FF7A59</color>
+    <color name="ripple_primary">#6EFFFFFF</color>
+    <color name="ripple_secondary">#46E8ECE6</color>
+</resources>

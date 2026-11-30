@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -17,12 +16,12 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
+import com.james.epaperwatch.R
 import com.james.epaperwatch.WatchLinkService
 import com.james.epaperwatch.data.Prefs
 import com.james.epaperwatch.data.WatchState
+import com.james.epaperwatch.logs.LogState
 import com.james.epaperwatch.ota.FirmwareImage
 import com.james.epaperwatch.ota.OtaState
 import com.james.epaperwatch.ota.OtaState.Phase
@@ -40,6 +39,7 @@ class FirmwareUpdateActivity : Activity() {
 
     private lateinit var firmwareValue: TextView
     private lateinit var linkValue: TextView
+    private lateinit var batteryWarning: TextView
     private lateinit var pickButton: Button
     private lateinit var fileInfo: TextView
     private lateinit var sendButton: Button
@@ -48,14 +48,13 @@ class FirmwareUpdateActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var cancelButton: Button
 
+    private var activeDialog: AlertDialog? = null
     private val stateListener: () -> Unit = { render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
         prefs = Prefs(this)
-        window.statusBarColor = Ui.PAPER
-        window.navigationBarColor = Ui.PAPER
         setContentView(build())
     }
 
@@ -70,6 +69,12 @@ class FirmwareUpdateActivity : Activity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        activeDialog?.dismiss()
+        activeDialog = null
+        super.onDestroy()
+    }
+
     @Deprecated("Platform Activity result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
@@ -81,7 +86,7 @@ class FirmwareUpdateActivity : Activity() {
     // ------------------------------------------------------------------ actions
 
     private fun pick() {
-        if (OtaState.busy) return
+        if (OtaState.busy || OtaState.loadingFile) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*") // .bin has no dependable MIME type
@@ -144,13 +149,19 @@ class FirmwareUpdateActivity : Activity() {
 
     private fun confirmSend() {
         val image = OtaState.selected ?: return
-        AlertDialog.Builder(this)
+        val lowBatteryNote = if (prefs.watchBattery in 1..19) {
+            "\n\nWarning: watch battery is low (${prefs.watchBattery}%). Charging the watch before updating is recommended."
+        } else {
+            ""
+        }
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(this)
             .setTitle("Update the watch?")
             .setMessage(
                 "Send ${image.name} (${"%,d".format(image.size)} bytes) to the watch.\n\n" +
                     "You then have to accept the update on the watch itself. Keep the watch " +
                     "next to the phone until it has restarted. If anything goes wrong the " +
-                    "current firmware stays, and USB DFU remains available.",
+                    "current firmware stays, and USB DFU remains available.$lowBatteryNote",
             )
             .setPositiveButton("Send") { _, _ -> send(image) }
             .setNegativeButton("Cancel", null)
@@ -186,9 +197,17 @@ class FirmwareUpdateActivity : Activity() {
             else -> "No Bluetooth update"
         }
 
-        pickButton.isEnabled = !busy && !OtaState.loadingFile
+        val battery = prefs.watchBattery
+        if (battery in 1..19) {
+            batteryWarning.text = "Watch battery is low ($battery%). Charge the watch before updating if possible."
+            batteryWarning.visibility = View.VISIBLE
+        } else {
+            batteryWarning.visibility = View.GONE
+        }
+
+        ui.setEnabled(pickButton, !busy && !OtaState.loadingFile)
         val error = OtaState.selectionError
-        fileInfo.setTextColor(if (error != null && image == null) Ui.ALERT else Ui.INK)
+        fileInfo.setTextColor(if (error != null && image == null) ui.alert else ui.ink)
         fileInfo.text = when {
             OtaState.loadingFile -> "Reading the file…"
             image != null -> buildString {
@@ -200,18 +219,20 @@ class FirmwareUpdateActivity : Activity() {
             else -> "No file chosen. Use the firmware.bin of an application build."
         }
 
-        sendButton.isEnabled = image != null && supported && !busy
-        sendButton.alpha = if (sendButton.isEnabled) 1f else 0.4f
+        val canSend = image != null && supported && !busy && !LogState.busy
+        ui.setEnabled(sendButton, canSend)
         sendButton.text = when {
             image == null -> "Send to watch"
+            LogState.busy -> "Send to watch (log download running)"
             !connected -> "Send to watch (not connected)"
             !supported -> "Send to watch (not supported by this watch)"
             else -> "Send to watch"
         }
 
-        val showProgress = phase == Phase.SENDING || phase == Phase.VERIFYING || phase == Phase.INSTALLING
+        val showProgress = phase == Phase.REQUESTING || phase == Phase.WAITING_CONFIRM ||
+            phase == Phase.SENDING || phase == Phase.VERIFYING || phase == Phase.INSTALLING
         progressBar.visibility = if (showProgress) View.VISIBLE else View.GONE
-        progressText.visibility = if (showProgress) View.VISIBLE else View.GONE
+        progressText.visibility = if (phase == Phase.SENDING) View.VISIBLE else View.GONE
         if (showProgress) {
             val total = OtaState.totalBytes.coerceAtLeast(1)
             val sent = OtaState.sentBytes.coerceIn(0, total)
@@ -221,7 +242,7 @@ class FirmwareUpdateActivity : Activity() {
             progressText.text = if (phase == Phase.SENDING) progressLine(sent, total) else ""
         }
 
-        statusText.setTextColor(if (phase == Phase.FAILED) Ui.ALERT else Ui.INK)
+        statusText.setTextColor(if (phase == Phase.FAILED) ui.alert else ui.ink)
         statusText.text = when (phase) {
             Phase.IDLE -> when {
                 !connected -> "Connect the watch to update it."
@@ -268,21 +289,16 @@ class FirmwareUpdateActivity : Activity() {
         return line.toString()
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-
     // ------------------------------------------------------------------ layout
 
-    private fun build(): View {
-        val root = ui.column().apply {
-            setPadding(ui.dp(22), ui.dp(24), ui.dp(22), ui.dp(40))
-            setBackgroundColor(Ui.PAPER)
-        }
-        root.addView(ui.eyebrow("WATCH"))
-        root.addView(ui.label("Firmware update", 30).apply {
-            setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD))
-            setPadding(0, ui.dp(4), 0, ui.dp(8))
-        })
-        root.addView(ui.note(
+    private fun build(): View = ui.screen(
+        scrollId = R.id.firmware_scroll,
+        eyebrow = "WATCH",
+        title = "Firmware update",
+        showBack = true,
+        onBack = { finish() },
+    ) {
+        addView(ui.note(
             "Sends a firmware image to the watch over Bluetooth. The watch stores it in its " +
                 "external flash, checks it, and its bootloader installs it after a restart. " +
                 "The update has to be accepted on the watch.",
@@ -291,40 +307,45 @@ class FirmwareUpdateActivity : Activity() {
         val details = ui.column().apply { setPadding(0, ui.dp(8), 0, ui.dp(8)) }
         firmwareValue = ui.keyValue(details, "Current firmware")
         linkValue = ui.keyValue(details, "Watch")
-        root.addView(details)
+        addView(details)
+
+        batteryWarning = ui.label("", 13, ui.alert).apply {
+            setPadding(0, ui.dp(4), 0, ui.dp(8))
+            setLineSpacing(0f, 1.2f)
+            visibility = View.GONE
+        }
+        addView(batteryWarning)
 
         pickButton = ui.button("Choose firmware file (.bin)", primary = false) { pick() }
-        root.addView(pickButton)
-        fileInfo = ui.label("", 13, Ui.INK, mono = true).apply {
+        addView(pickButton)
+        fileInfo = ui.label("", 13, ui.ink, mono = true).apply {
             setPadding(0, ui.dp(8), 0, ui.dp(8))
             setLineSpacing(0f, 1.2f)
         }
-        root.addView(fileInfo)
+        addView(fileInfo)
 
         sendButton = ui.button("Send to watch") { confirmSend() }
-        root.addView(sendButton)
+        addView(sendButton)
 
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        progressBar = ProgressBar(this@FirmwareUpdateActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { setMargins(0, ui.dp(14), 0, ui.dp(4)) }
         }
-        root.addView(progressBar)
-        progressText = ui.label("", 12, Ui.MUTED, mono = true).apply { setLineSpacing(0f, 1.2f) }
-        root.addView(progressText)
+        addView(progressBar)
+        progressText = ui.label("", 12, ui.muted, mono = true).apply {
+            setLineSpacing(0f, 1.2f)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        addView(progressText)
         statusText = ui.label("", 14).apply {
             setPadding(0, ui.dp(12), 0, ui.dp(8))
             setLineSpacing(0f, 1.2f)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        root.addView(statusText)
+        addView(statusText)
         cancelButton = ui.button("Cancel update", primary = false) { cancelOrDismiss() }
-        root.addView(cancelButton)
-
-        return ScrollView(this).apply {
-            isFillViewport = true
-            setBackgroundColor(Ui.PAPER)
-            addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
+        addView(cancelButton)
     }
 
     private companion object {

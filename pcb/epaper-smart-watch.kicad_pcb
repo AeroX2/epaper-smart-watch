@@ -5184,7 +5184,7 @@
 			(uuid "0338f44f-7f23-4f67-8ac9-512d98a56a3d")
 		)
 		(embedded_fonts no)
-		(model "C:\\Users\\James\\Documents\\Kicad-SamacSysLibraries\\SamacSys_Parts.3dshapes\\NPM1100-QDAA-R7.stp"
+		(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/QFN-24-1EP_4x4mm_P0.5mm_EP2.7x2.7mm.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -6116,7 +6116,7 @@
 			(uuid "a420be03-8a84-4e40-9afc-aa5021465bc7")
 		)
 		(embedded_fonts no)
-		(model "C:\\Users\\James\\Documents\\Kicad-SamacSysLibraries\\SamacSys_Parts.3dshapes\\AP3032.stp"
+		(model "${KICAD10_3DMODEL_DIR}/Package_TO_SOT_SMD.3dshapes/SOT-23-6.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -13793,7 +13793,7 @@
 			(uuid "00d9a852-d579-4ab5-aff4-e6b008bb3c14")
 		)
 		(embedded_fonts no)
-		(model "C:\\Users\\James\\Documents\\Kicad-SamacSysLibraries\\SamacSys_Parts.3dshapes\\MAX17048G+T10.stp"
+		(model "${KICAD10_3DMODEL_DIR}/Package_DFN_QFN.3dshapes/VDFN-8-1EP_2x2mm_P0.5mm_EP0.9x1.7mm.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -17018,7 +17018,7 @@
 			(uuid "374b15e7-79a6-43e4-98bc-5e8e4a76d444")
 		)
 		(embedded_fonts no)
-		(model "C:\\Users\\James\\Documents\\Kicad-SamacSysLibraries\\SamacSys_Parts.3dshapes\\CPT-9019S-SMT-TR.stp"
+		(model "${KIPRJMOD}/ProjectLibrary.3dshapes/Same_Sky_CPT-9019S-SMT-TR.step"
 			(offset
 				(xyz 4.5 -4.5 0)
 			)

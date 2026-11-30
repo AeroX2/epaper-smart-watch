@@ -58,6 +58,10 @@ void WatchClimateLog::clear(Print& out) {
     return;
   }
   const uint32_t erased = ring_.clear();
+  if (!ring_.available() || ring_.records() != 0) {
+    out.println(F("[WARN] Climate log erase incomplete."));
+    return;
+  }
   out.print(F("Climate log cleared ("));
   out.print(erased);
   out.println(F(" sectors)."));

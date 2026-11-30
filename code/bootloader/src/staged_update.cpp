@@ -355,6 +355,15 @@ bool intUnlock() {
 
 void intLock() { FLASH->CR |= FLASH_CR_LOCK; }
 
+void flushFlashCaches() {
+  FLASH->ACR &= ~(FLASH_ACR_ICEN | FLASH_ACR_DCEN);
+  FLASH->ACR |= FLASH_ACR_ICRST | FLASH_ACR_DCRST;
+  FLASH->ACR &= ~(FLASH_ACR_ICRST | FLASH_ACR_DCRST);
+  FLASH->ACR |= FLASH_ACR_ICEN | FLASH_ACR_DCEN;
+  __DSB();
+  __ISB();
+}
+
 bool intWaitIdle(uint32_t bound) {
   while ((FLASH->SR & (FLASH_SR_BSY | FLASH_SR_CFGBSY)) != 0U) {
     if (--bound == 0U) {
@@ -427,16 +436,17 @@ bool intProgramDoubleword(uint32_t address, uint32_t low, uint32_t high) {
 /* ---- install -------------------------------------------------------------- */
 
 /* Step 1: CRC-32 of the staged image, streamed through a small buffer, and
- * its first two vector-table words. */
-uint32_t stagedImageCrc(uint32_t size, uint32_t* stack, uint32_t* reset) {
-  uint8_t buffer[kChunk];
+ * its linked application identity. */
+uint32_t stagedImageCrc(uint32_t size, bool& valid_image) {
+  uint8_t buffer[512];
+  static_assert(sizeof(buffer) >= ota::kPrefixSize, "image prefix must fit");
   uint32_t state = ota::kCrcInit;
   for (uint32_t offset = 0U; offset < size;) {
-    const uint32_t count = (size - offset) < kChunk ? (size - offset) : kChunk;
+    const uint32_t remaining = size - offset;
+    const uint32_t count = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
     extRead(ota::kImageAddress + offset, buffer, count);
-    if (offset == 0U) { /* size >= 8, so the first chunk holds both words */
-      *stack = ota::readLe32(buffer);
-      *reset = ota::readLe32(buffer + 4U);
+    if (offset == 0U) {
+      valid_image = ota::stagedImageIsValid(buffer, size);
     }
     state = ota::crc32Update(state, buffer, count);
     offset += count;
@@ -497,6 +507,7 @@ bool installOnce(const ota::Header& header, bool& touched) {
     ok = programRange(0U, size < kPageSize ? size : kPageSize);
   }
   intLock();
+  flushFlashCaches();
   if (!ok) {
     return false;
   }
@@ -517,6 +528,7 @@ void invalidateApplication() {
     return;
   }
   (void)intErasePage(kFirstAppPage);
+  flushFlashCaches();
   const uint32_t stack =
       *reinterpret_cast<volatile const uint32_t*>(ota::kAppStart);
   const uint32_t reset =
@@ -524,19 +536,18 @@ void invalidateApplication() {
   if (ota::vectorTableIsValid(stack, reset)) {
     /* Programming all-zero over existing data is always permitted. */
     (void)intProgramDoubleword(ota::kAppStart, 0U, 0U);
+    flushFlashCaches();
   }
   intLock();
 }
 
 StagedUpdateOutcome install(const ota::Header& header) {
-  uint32_t stack = 0U;
-  uint32_t reset = 0U;
-  if (stagedImageCrc(header.image_size, &stack, &reset) !=
-      header.image_crc32) {
+  bool valid_image = false;
+  if (stagedImageCrc(header.image_size, valid_image) != header.image_crc32) {
     (void)extWriteResult(ota::kResultStagedCrc);
     return StagedUpdateOutcome::kRejected;
   }
-  if (!ota::vectorTableIsValid(stack, reset)) {
+  if (!valid_image) {
     (void)extWriteResult(ota::kResultBadImage);
     return StagedUpdateOutcome::kRejected;
   }

@@ -1,10 +1,11 @@
+#!/usr/bin/env python3
 """Export the firmware's bitmap fonts and icons for the watch face simulator.
 
-Reads code/src/watch_assets.cpp (the generated 1-bit fonts and icons the
-firmware draws with) and the two source TTFs, and writes assets.js next to
-this script. Run it again after code/tools/generate_ui_assets.py:
+Reads code/include/watch_assets.h, code/src/watch_assets.cpp (the generated
+1-bit fonts and icons the firmware draws with), and the source TTFs, and writes
+assets.js next to this script. Run it again after code/tools/generate_ui_assets.py:
 
-    python code/tools/face_sim/export_assets.py
+    python3 code/tools/face_sim/export_assets.py
 
 Only the Python standard library is needed.
 """
@@ -18,23 +19,33 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CODE = HERE.parents[1]
+HEADER = CODE / "include" / "watch_assets.h"
 SOURCE = CODE / "src" / "watch_assets.cpp"
 FONT_DIR = CODE / "assets" / "fonts"
 OUTPUT = HERE / "assets.js"
 
-ICON_NAMES = [
-    "Notifications", "Timer", "Alarms", "Music", "Weather",
-    "Sensors", "Activity", "Settings", "Bluetooth", "Battery", "Phone",
-    "Camera",
-]
 TTFS = {
     "regular": "AtkinsonHyperlegibleNext-Regular.ttf",
     "extrabold": "AtkinsonHyperlegibleNext-ExtraBold.ttf",
-    # Simulator only: a second typeface to try faces in. The firmware has no
-    # bitmaps for it until it is added to generate_ui_assets.py.
-    "archivo-regular": "archivo/Archivo-Medium.ttf",
     "archivo-extrabold": "archivo/Archivo-ExtraBold.ttf",
 }
+
+
+def parse_icon_names(header_text: str) -> list[str]:
+    match = re.search(r"enum\s+class\s+WatchIcon\b[^{]*\{(.*?)\};", header_text, re.S)
+    if match is None:
+        raise SystemExit(f"WatchIcon enum not found in {HEADER}")
+    names: list[str] = []
+    for line in match.group(1).splitlines():
+        entry = line.split("//", 1)[0].strip().rstrip(",").strip()
+        if not entry:
+            continue
+        name = entry.split("=", 1)[0].strip()
+        if name and name != "Count":
+            names.append(name)
+    if not names:
+        raise SystemExit(f"no WatchIcon entries found in {HEADER}")
+    return names
 
 
 def array_body(text: str, name: str) -> str:
@@ -57,6 +68,7 @@ def struct_array(text: str, name: str) -> list[list[int]]:
 
 
 def main() -> None:
+    icon_names = parse_icon_names(HEADER.read_text(encoding="utf8"))
     text = SOURCE.read_text(encoding="utf8")
     fonts = {}
     for match in re.finditer(
@@ -76,14 +88,14 @@ def main() -> None:
     if not fonts:
         raise SystemExit("no fonts found")
     icons = {
-        "names": ICON_NAMES,
+        "names": icon_names,
         # [bitmap_offset, width, height] per icon
         "16": struct_array(text, "ICONS_16"),
         "28": struct_array(text, "ICONS_28"),
         "bitmap": byte_array(text, "ICON_BITMAP"),
     }
-    if len(icons["16"]) != len(ICON_NAMES):
-        raise SystemExit("icon list in this script is out of date")
+    if len(icons["16"]) != len(icon_names):
+        raise SystemExit("WatchIcon enum in watch_assets.h does not match ICONS_16")
     ttf = {
         key: base64.b64encode((FONT_DIR / filename).read_bytes()).decode("ascii")
         for key, filename in TTFS.items()

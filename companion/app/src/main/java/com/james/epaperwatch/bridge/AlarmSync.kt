@@ -51,7 +51,7 @@ object AlarmSync {
 
     fun onPosted(ownPackage: String, sbn: StatusBarNotification) {
         if (!isRingingAlarm(ownPackage, sbn)) return
-        ringing += sbn.key
+        if (ringing.add(sbn.key)) endedByWatch.remove(sbn.key)
         val action = pending ?: return
         if (SystemClock.elapsedRealtime() - pendingAt > PENDING_MS) {
             pending = null

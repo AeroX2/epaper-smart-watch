@@ -93,6 +93,7 @@ class WatchAlarm {
   // Phone alarm: the watch rings only if it gets there at most this late
   // (it was off, or the time is stale), and once per alarm time.
   static constexpr uint32_t ALARM_LATE_LIMIT_S = 10UL * 60UL;
+  uint32_t pending_alarm_utc_ = 0;
   uint32_t rung_alarm_utc_ = 0;
   bool alarm_rung_changed_ = false;
   static constexpr uint32_t PHONE_STOP_HOLD_MS = 60000;

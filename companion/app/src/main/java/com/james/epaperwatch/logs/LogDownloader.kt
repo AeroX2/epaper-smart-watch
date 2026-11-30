@@ -3,6 +3,7 @@ package com.james.epaperwatch.logs
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import com.james.epaperwatch.data.WatchState
 import com.james.epaperwatch.link.ReliableChannel
 import com.james.epaperwatch.logs.LogState.Phase
 import com.james.epaperwatch.ota.OtaState
@@ -11,6 +12,8 @@ import com.james.epaperwatch.protocol.Out
 import com.james.epaperwatch.protocol.OutMessage
 import com.james.epaperwatch.protocol.Protocol
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Phone side of PROTOCOL.md "Log download". Owned by the link service and run on its handler
@@ -56,7 +59,13 @@ class LogDownloader(
     private var expected = 0
     private var retries = 0
     private var restartedFromZero = false
+    private var finalizing = false
     private var saveError: String? = null
+
+    /** Serialises all [LogStore] disk I/O off the main thread in strict FIFO order. */
+    private val io = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "epaperwatch-log-io")
+    }
 
     private var startedAt = 0L
     private var lastPublish = 0L
@@ -76,6 +85,7 @@ class LogDownloader(
         expected = 0
         retries = 0
         restartedFromZero = false
+        finalizing = false
         saveError = null
         pending.clear()
         packet = (host.mtu - Protocol.LOG_PACKET_OVERHEAD)
@@ -104,27 +114,27 @@ class LogDownloader(
             // A later START replaces the transfer before it (the watch answers every
             // LOG_BEGIN, and a retry can overtake a slow first answer). One nobody waits for
             // is stopped, so the watch does not send a whole log for nothing.
-            "START" -> if (LogState.busy) {
+            "START" -> if (LogState.busy && !finalizing) {
                 onStart(m)
             } else if (host.sessionActive) {
                 host.sendLogControl(Out.logAbort())
             }
-            "END" -> if (LogState.phase == Phase.RECEIVING) onEnd(m)
+            "END" -> if (LogState.phase == Phase.RECEIVING && !finalizing) onEnd(m)
             "ERROR" -> when {
-                !LogState.busy -> Unit
+                !LogState.busy || finalizing -> Unit
                 // Only a transfer that was sending can end this way: a late report of the
                 // one a retry replaced.
                 LogState.phase == Phase.REQUESTING && m.str(1) in MID_TRANSFER_ERRORS -> Unit
                 else -> onError(m.str(1))
             }
-            else -> Log.w(TAG, "Unknown LOG_STATE: $m")
+            else -> Log.w(TAG, "Unknown LOG_STATE: ${m.str(0)}")
         }
     }
 
     /** One notification on the log data characteristic. */
     fun onData(bytes: ByteArray) {
         val s = stream ?: return
-        if (LogState.phase != Phase.RECEIVING) return
+        if (LogState.phase != Phase.RECEIVING || finalizing) return
         armDataTimeout()
         when (val result = s.accept(bytes)) {
             is LogStream.Result.Broken -> retryOrFail(result.why)
@@ -132,9 +142,24 @@ class LogDownloader(
                 for (record in result.records) {
                     if (!take(record)) return
                 }
-                if (pending.size >= FLUSH_RECORDS && !flush()) {
-                    finish(Phase.FAILED, saveError ?: "Could not save the log.")
-                    return
+                if (pending.size >= FLUSH_RECORDS) {
+                    val k = kind ?: return
+                    val batch = drainPending()
+                    val id = transferId
+                    submitIo {
+                        try {
+                            store.append(k, batch)
+                        } catch (e: IOException) {
+                            Log.w(TAG, "Could not save log records", e)
+                            val err = "Could not save the log on the phone: ${e.message ?: e.javaClass.simpleName}"
+                            handler.post {
+                                if (id == transferId && LogState.busy) {
+                                    saveError = err
+                                    finish(Phase.FAILED, err)
+                                }
+                            }
+                        }
+                    }
                 }
                 publishProgress(force = false)
             }
@@ -151,39 +176,62 @@ class LogDownloader(
     /** The service is stopping. */
     fun shutdown() {
         if (LogState.busy) finish(Phase.FAILED, "The link service stopped. ${keptNote()}")
+        io.shutdown()
     }
 
     // ------------------------------------------------------------------ transfer
 
     private fun request() {
         val k = kind ?: return
-        if (!flush()) {
-            finish(Phase.FAILED, saveError ?: "Could not save the log.")
-            return
-        }
         val id = ++transferId
+        finalizing = false
         stream = null
-        lastSeq = store.lastSeq(k)
-        overlap = store.lastRecord(k)
-        val after = if (lastSeq > 0) lastSeq - 1 else 0L
+        val batch = drainPending()
         handler.removeCallbacks(dataTimeout)
         handler.removeCallbacks(startTimeout)
-        handler.postDelayed(startTimeout, START_TIMEOUT_MS)
         LogState.setPhase(Phase.REQUESTING, "Asking the watch")
-        host.sendLogControl(Out.logBegin(k.wire, after, packet)) { outcome, reason ->
-            if (id != transferId || LogState.phase != Phase.REQUESTING) return@sendLogControl
-            when (outcome) {
-                ReliableChannel.Outcome.ACKED -> Unit // START follows
-                ReliableChannel.Outcome.NAKED -> finish(
-                    Phase.FAILED,
-                    if (reason == "UNKNOWN") {
-                        "This watch firmware cannot send its logs. Update the watch first."
-                    } else {
-                        "The watch refused the request ($reason)."
-                    },
-                )
-                ReliableChannel.Outcome.TIMED_OUT -> finish(Phase.FAILED, "The watch did not answer.")
-                ReliableChannel.Outcome.CANCELLED -> Unit // link lost: onLinkLost reports it
+        submitIo {
+            val writeError = if (batch.isNotEmpty()) {
+                try {
+                    store.append(k, batch)
+                    null
+                } catch (e: IOException) {
+                    Log.w(TAG, "Could not save log records", e)
+                    "Could not save the log on the phone: ${e.message ?: e.javaClass.simpleName}"
+                }
+            } else {
+                null
+            }
+            val storedSeq = if (writeError == null) store.lastSeq(k) else 0L
+            val storedOverlap = if (writeError == null) store.lastRecord(k) else null
+            handler.post {
+                if (id != transferId || LogState.phase != Phase.REQUESTING) return@post
+                if (writeError != null) {
+                    saveError = writeError
+                    finish(Phase.FAILED, writeError)
+                    return@post
+                }
+                lastSeq = storedSeq
+                overlap = storedOverlap
+                val after = if (lastSeq > 0) lastSeq - 1 else 0L
+                handler.removeCallbacks(startTimeout)
+                handler.postDelayed(startTimeout, START_TIMEOUT_MS)
+                host.sendLogControl(Out.logBegin(k.wire, after, packet)) { outcome, reason ->
+                    if (id != transferId || LogState.phase != Phase.REQUESTING) return@sendLogControl
+                    when (outcome) {
+                        ReliableChannel.Outcome.ACKED -> Unit // START follows
+                        ReliableChannel.Outcome.NAKED -> finish(
+                            Phase.FAILED,
+                            if (reason == "UNKNOWN") {
+                                "This watch firmware cannot send its logs. Update the watch first."
+                            } else {
+                                "The watch refused the request ($reason)."
+                            },
+                        )
+                        ReliableChannel.Outcome.TIMED_OUT -> finish(Phase.FAILED, "The watch did not answer.")
+                        ReliableChannel.Outcome.CANCELLED -> Unit // link lost: onLinkLost reports it
+                    }
+                }
             }
         }
     }
@@ -191,7 +239,7 @@ class LogDownloader(
     private fun onStart(m: InMessage) {
         val k = kind ?: return
         if (LogKind.fromWire(m.str(1)) != k) {
-            Log.i(TAG, "Ignoring $m: left over from an earlier download")
+            Log.i(TAG, "Ignoring stale LOG_STATE|START for ${m.str(1)}")
             return
         }
         if (m.int(2) != k.recordSize) {
@@ -237,40 +285,71 @@ class LogDownloader(
 
     private fun onEnd(m: InMessage) {
         handler.removeCallbacks(dataTimeout)
-        val s = stream
-        if (s != null && s.hasPartial) {
-            retryOrFail("the last record was cut short")
-            return
-        }
-        // The watch's last record must be the last one kept, or the tail was lost.
-        // LOG_STATE|END|count|last_seq: field 0 is the state word.
-        if (m.int(1) > 0 && m.long(2) != lastSeq) {
-            retryOrFail("the stream ended at #$lastSeq, the watch at #${m.long(2)}")
+        val s = stream ?: return
+        s.endError(m)?.let { error ->
+            retryOrFail(error)
             return
         }
         val k = kind ?: return
-        // Nothing newer and the watch's newest is older than ours: its log was erased.
-        if (watchNewest < store.lastSeq(k) && pending.isEmpty()) {
-            restartFromZero("the watch log was erased since the last download")
-            return
+        finalizing = true
+        val id = ++transferId
+        val batch = drainPending()
+        val hadRecords = received > 0
+        val watchNewestAtEnd = watchNewest
+        submitIo {
+            // Nothing newer and the watch's newest is older than ours: its log was erased.
+            if (!hadRecords && batch.isEmpty() && watchNewestAtEnd < store.lastSeq(k)) {
+                handler.post {
+                    if (id != transferId || !LogState.busy) return@post
+                    finalizing = false
+                    restartFromZero("the watch log was erased since the last download")
+                }
+                return@submitIo
+            }
+            val writeError = if (batch.isNotEmpty()) {
+                try {
+                    store.append(k, batch)
+                    null
+                } catch (e: IOException) {
+                    Log.w(TAG, "Could not save log records", e)
+                    "Could not save the log on the phone: ${e.message ?: e.javaClass.simpleName}"
+                }
+            } else {
+                null
+            }
+            val total = if (writeError == null) store.count(k) else 0
+            handler.post {
+                if (id != transferId || !LogState.busy) return@post
+                finalizing = false
+                if (writeError != null) {
+                    saveError = writeError
+                    finish(Phase.FAILED, writeError)
+                    return@post
+                }
+                val news = when (received) {
+                    0 -> "No new records"
+                    1 -> "1 new record"
+                    else -> "%,d new records".format(received)
+                }
+                val gap = when {
+                    missing == 1L ->
+                        " 1 record was missing on the watch (overwritten before this download, or unreadable)."
+                    missing > 1L ->
+                        " %,d records were missing on the watch (overwritten before this download, or unreadable).".format(missing)
+                    else -> ""
+                }
+                val replaced = if (restartedFromZero) {
+                    " The watch's log had been erased, so the phone's copy was replaced."
+                } else {
+                    ""
+                }
+                val totalWord = if (total == 1) "record" else "records"
+                finish(
+                    Phase.DONE,
+                    "$news. The phone has %,d $totalWord of the ${k.title.lowercase()}.$gap$replaced".format(total),
+                )
+            }
         }
-        if (!flush()) {
-            finish(Phase.FAILED, saveError ?: "Could not save the log.")
-            return
-        }
-        val total = store.count(k)
-        val news = if (received == 0) "No new records" else "%,d new records".format(received)
-        val gap = if (missing > 0) {
-            " %,d records were missing on the watch (overwritten before this download, or unreadable).".format(missing)
-        } else {
-            ""
-        }
-        val replaced = if (restartedFromZero) {
-            " The watch's log had been erased, so the phone's copy was replaced."
-        } else {
-            ""
-        }
-        finish(Phase.DONE, "$news. The phone has %,d records of the ${k.title.lowercase()}.$gap$replaced".format(total))
     }
 
     private fun onError(reason: String) {
@@ -300,12 +379,22 @@ class LogDownloader(
             return
         }
         Log.i(TAG, "Starting over: $why")
+        val id = ++transferId
+        finalizing = false
         restartedFromZero = true
         pending.clear()
-        store.clear(k)
+        stream = null
+        overlap = null
         received = 0
         missing = 0
-        request()
+        handler.removeCallbacks(startTimeout)
+        handler.removeCallbacks(dataTimeout)
+        submitIo {
+            store.clear(k)
+            handler.post {
+                if (id == transferId && LogState.busy) request()
+            }
+        }
     }
 
     private fun retryOrFail(why: String) {
@@ -324,19 +413,18 @@ class LogDownloader(
         handler.postDelayed(dataTimeout, DATA_TIMEOUT_MS)
     }
 
-    /** Writes pending records to the store; false (and [saveError]) if that failed. */
-    private fun flush(): Boolean {
-        val k = kind ?: return true
-        if (pending.isEmpty()) return true
-        return try {
-            store.append(k, pending)
-            pending.clear()
-            true
-        } catch (e: IOException) {
-            Log.w(TAG, "Could not save log records", e)
-            saveError = "Could not save the log on the phone: ${e.message ?: e.javaClass.simpleName}"
-            pending.clear()
-            false
+    private fun drainPending(): List<ByteArray> {
+        if (pending.isEmpty()) return emptyList()
+        val copy = ArrayList(pending)
+        pending.clear()
+        return copy
+    }
+
+    private fun submitIo(task: () -> Unit) {
+        if (io.isShutdown) return
+        try {
+            io.execute(task)
+        } catch (_: RejectedExecutionException) {
         }
     }
 
@@ -350,21 +438,36 @@ class LogDownloader(
         LogState.setProgress(received, expected.coerceAtLeast(received), speed)
     }
 
-    private fun keptNote(): String =
-        if (received > 0) "The %,d records received are kept.".format(received) else ""
+    private fun keptNote(): String = when (received) {
+        0 -> ""
+        1 -> "The 1 record received is kept."
+        else -> "The %,d records received are kept.".format(received)
+    }
 
     /** Every exit path: timers, connection priority, wake lock, final state. */
     private fun finish(phase: Phase, message: String) {
         transferId++
+        finalizing = false
         handler.removeCallbacks(startTimeout)
         handler.removeCallbacks(dataTimeout)
-        val saved = flush()
+        val k = kind
+        val batch = drainPending()
+        if (k != null && batch.isNotEmpty()) {
+            submitIo {
+                try {
+                    store.append(k, batch)
+                    WatchState.notifyChanged()
+                } catch (e: IOException) {
+                    Log.w(TAG, "Could not save trailing log records", e)
+                }
+            }
+        }
         stream = null
         overlap = null
         host.setLogPriority(false)
         host.holdLogWakeLock(false)
         publishProgress(force = true)
-        LogState.setPhase(if (saved) phase else Phase.FAILED, if (saved) message.trim() else saveError ?: message)
+        LogState.setPhase(phase, message.trim())
     }
 
     companion object {

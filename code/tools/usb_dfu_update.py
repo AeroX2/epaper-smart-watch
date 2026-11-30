@@ -43,7 +43,7 @@ def find_dfu_util() -> pathlib.Path:
     )
 
 
-def load_application(path: pathlib.Path) -> bytes:
+def load_application(path: pathlib.Path, require_elf: bool = True) -> bytes:
     image = path.read_bytes()
     if len(image) >= 16 and image[-8:-5] == b"UFD" and image[-5] == 16:
         image = image[:-16]
@@ -57,16 +57,18 @@ def load_application(path: pathlib.Path) -> bytes:
             f"Firmware is not linked for 0x{APP_START:08X} "
             f"(reset handler 0x{reset:08X}). Build environment 'watch'."
         )
-    elf_path = path.with_suffix(".elf")
-    if not elf_path.is_file():
-        raise SystemExit(
-            f"Cannot prove the binary's link address because {elf_path} is missing. "
-            "Keep PlatformIO's firmware.elf beside firmware.bin."
-        )
-    try:
-        require_vector_origin(elf_path, APP_START, image[:8])
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from exc
+    if require_elf:
+        elf_path = path.with_suffix(".elf")
+        if not elf_path.is_file():
+            raise SystemExit(
+                f"Cannot prove the binary's link address because {elf_path} is missing. "
+                "Keep PlatformIO's firmware.elf beside firmware.bin, or pass --no-elf "
+                "to rely on the vector-table check only."
+            )
+        try:
+            require_vector_origin(elf_path, APP_START, image[:8])
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
     return image
 
 
@@ -157,20 +159,51 @@ def program_application(dfu_util: pathlib.Path, image: bytes) -> None:
         if readback.read_bytes() != image:
             raise SystemExit(
                 "Verification failed: the flash does not match the firmware. "
-                "Hold button 1 while powering up and run this tool again."
+                "Hold button 1 while powering up and run this tool again with --dfu."
             )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("port", help="running watch USB CDC port, for example COM26")
-    parser.add_argument("firmware", type=pathlib.Path)
-    parser.add_argument("--timeout", type=float, default=15.0)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "port",
+        nargs="?",
+        help="running watch USB CDC port, for example COM26 (omit with --dfu)",
+    )
+    parser.add_argument(
+        "firmware",
+        type=pathlib.Path,
+        help="relocated watch application binary (.bin)",
+    )
+    parser.add_argument(
+        "--dfu",
+        "--already-dfu",
+        dest="already_dfu",
+        action="store_true",
+        help="skip the serial reboot step; the watch is already in resident DFU",
+    )
+    parser.add_argument(
+        "--no-elf",
+        action="store_true",
+        help="allow flashing a standalone .bin without a sibling .elf file",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=15.0,
+        help="seconds to wait for the resident DFU device (default: 15)",
+    )
     args = parser.parse_args()
 
+    if not args.already_dfu and not args.port:
+        parser.error("port is required unless --dfu is passed")
+    if args.already_dfu and args.port:
+        parser.error("do not pass a serial port together with --dfu")
+
     dfu_util = find_dfu_util()
-    image = load_application(args.firmware)
-    request_dfu(args.port)
+    image = load_application(args.firmware, require_elf=not args.no_elf)
+    if not args.already_dfu:
+        request_dfu(args.port)
     wait_for_dfu(dfu_util, args.timeout)
     program_application(dfu_util, image)
     print("USB DFU update verified; the watch is rebooting into the application.")

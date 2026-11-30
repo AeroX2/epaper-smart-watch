@@ -45,7 +45,7 @@ class PhoneStateBridge(
             @Suppress("UnspecifiedRegisterReceiverFlag")
             context.registerReceiver(this, filter)
         }
-        sticky?.let(::readBattery)
+        if (sticky?.action == Intent.ACTION_BATTERY_CHANGED) readBattery(sticky)
         registered = true
     }
 

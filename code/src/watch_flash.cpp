@@ -79,10 +79,10 @@ void WatchFlash::begin() {
 
   // A reset can interrupt an erase or program; the chip ignores everything
   // but the status read until it finishes, so let it before reading the ID.
-  wake();
+  acquire();
   waitReady(BOOT_BUSY_TIMEOUT_MS);
-  sleep();
   probe();
+  release();
 }
 
 bool WatchFlash::probe() {
@@ -273,6 +273,9 @@ bool WatchFlash::program(uint32_t address, const uint8_t* data,
                          size_t length) {
   if (data == nullptr || !rangeValid(address, length)) {
     return false;
+  }
+  if (length == 0) {
+    return true;
   }
   acquire();
   bool ok = waitReady(PROGRAM_TIMEOUT_MS);

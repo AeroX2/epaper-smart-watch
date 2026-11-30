@@ -60,9 +60,9 @@ class WatchOta {
   bool service(Print& out);
   // Returns true when the screen changed.
   bool onDisconnect(Print& out);
-  // Sends OTA_STATE|INSTALLED / FAILED once in the first session after an
-  // update, then erases the header sector.
+  // Replay the installer result on HELLO until the phone confirms receipt.
   void sendBootReport(Print& out);
+  void acknowledgeBootReport(uint32_t image_crc, Print& out);
 
   // Verified and READY sent at least two seconds ago: reset now.
   bool rebootDue() const;
@@ -113,4 +113,5 @@ class WatchOta {
   bool report_pending_ = false;
   bool report_header_kept_ = false;
   uint32_t report_code_ = 0;
+  uint32_t report_crc_ = 0;
 };

@@ -104,6 +104,8 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     private var lastSyncSaveMs = 0L
     /** Set once the service is stopping; the status notification must not be re-posted. */
     private var stopping = false
+    /** True once [onCreate] entered the foreground and finished initializing dependencies. */
+    private var initialized = false
 
     private var otaWakeLock: PowerManager.WakeLock? = null
     private var logWakeLock: PowerManager.WakeLock? = null
@@ -113,10 +115,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     override fun onCreate() {
         super.onCreate()
-        instance = this
         prefs = Prefs(this)
         createChannel()
-        goForeground()
+        if (!goForeground()) return
+        instance = this
+        initialized = true
 
         val power = getSystemService(PowerManager::class.java)
         otaWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:ota")
@@ -140,7 +143,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         ota = OtaManager(handler, this)
         logs = LogDownloader(handler, LogStore(this), this)
         phone = PhoneStateBridge(this, ::onPhoneState).also { it.register() }
-        sun = SunBridge(this, prefs)
+        sun = SunBridge(prefs)
         calendar = CalendarBridge(
             this, handler,
             scheduleWake = { delay -> alarms.schedule(ALARM_CALENDAR, delay) },
@@ -162,14 +165,8 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!goForeground()) return START_NOT_STICKY
-        when (intent?.action) {
-            ACTION_STOP -> {
-                shutdown()
-                return START_NOT_STICKY
-            }
-            ACTION_STOP_FIND_PHONE -> ringer.stop()
-        }
+        if (!initialized || !goForeground()) return START_NOT_STICKY
+        if (intent?.action == ACTION_STOP_FIND_PHONE) ringer.stop()
         val address = prefs.watchAddress
         if (address == null) {
             shutdown()
@@ -183,7 +180,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     override fun onDestroy() {
         stopping = true
-        instance = null
+        if (instance === this) instance = null
+        if (!initialized) {
+            super.onDestroy()
+            return
+        }
         CameraRemote.sender = null
         AlarmSync.sender = null
         ota.shutdown()
@@ -286,8 +287,12 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     fun onCalendarSettingChanged() {
         calendar.refreshRegistration()
+        if (sessionActive) alarms.schedule(ALARM_TICK, tickIntervalMs())
         sendCalendar()
     }
+
+    /** Stop the Find Phone alarm from the in-app banner. */
+    fun stopFindPhone() = ringer.stop()
 
     /** The sunrise setting or the stored location changed. */
     fun onSunChanged() {
@@ -296,6 +301,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     fun onNotificationAccessGranted() {
         media.start()
+        if (sessionActive && !ota.blocksTraffic) sendNotificationSnapshot()
     }
 
     /** Start a firmware transfer; returns null if it started, else the reason it did not. */
@@ -462,12 +468,13 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         channel.stop()
         ota.onLinkLost()
         logs.onLinkLost()
+        CameraRemote.close()
         clearStateTracking()
         historyBuffer.clear()
         otaHighPriority = false
         logHighPriority = false
         alarms.cancel(ALARM_TICK)
-        alarms.cancel(ALARM_CALENDAR)
+        calendar.disconnect()
         releaseWorkLockIfIdle()
     }
 
@@ -507,6 +514,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
                 helloFlags = m.int(2)
                 prefs.watchFlags = helloFlags
                 if (m.int(0) != Protocol.VERSION) {
+                    sessionActive = false
+                    channel.stop()
+                    alarms.cancel(ALARM_TICK)
+                    alarms.cancel(ALARM_CALENDAR)
+                    link.stopIncompatible()
                     setState(WatchState.Link.INCOMPATIBLE, "Watch speaks protocol v${m.str(0)}")
                 } else {
                     // Before the session exists this is the unsolicited HELLO of a secure
@@ -522,10 +534,9 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
             "STATUS" -> {
                 prefs.watchBattery = m.int(0)
                 prefs.watchMillivolts = m.int(1)
-                prefs.watchSteps = m.int(2)
+                StepSync.onStatus(this, prefs, m.int(2))
                 prefs.watchCharging = if (m.str(3).isEmpty()) -1 else m.int(3)
                 markSynced(force = true)
-                if (prefs.healthSync) StepSync.onStepsToday(this, m.int(2))
             }
             "HISTORY" -> {
                 val day = m.str(0)
@@ -549,7 +560,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
                 "OPEN" -> CameraRemote.open(this)
                 "SHUTTER" -> CameraRemote.shutter(m.int(1))
                 "CLOSE" -> CameraRemote.close()
-                else -> Log.w(TAG, "Unknown camera action: $m")
+                else -> Log.w(TAG, "Unknown camera action: ${m.str(0)}")
             }
             "SETTINGS" -> {
                 prefs.vibration = m.int(0) == 1
@@ -557,9 +568,12 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
                 if (m.has(2)) prefs.tone = m.int(2).coerceIn(0, 5)
                 WatchState.notifyChanged()
             }
-            "OTA_STATE" -> ota.onOtaState(m)
+            "OTA_STATE" -> {
+                ota.onOtaState(m)
+                if (!OtaState.busy) refreshStaleServicesOnce()
+            }
             "LOG_STATE" -> logs.onLogState(m)
-            else -> Log.w(TAG, "Unknown watch message: $m")
+            else -> Log.w(TAG, "Unknown watch message: ${m.type}")
         }
     }
 
@@ -572,19 +586,26 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         sendSessionState()
         markSynced(force = true)
         media.start()
-        alarms.schedule(ALARM_TICK, PowerPolicy.TICK_MS)
+        alarms.schedule(ALARM_TICK, tickIntervalMs())
         ota.onSessionStarted()
     }
+
+    private fun tickIntervalMs(): Long =
+        if (calendar.isEnabled()) PowerPolicy.TICK_MS else PowerPolicy.TIME_RESYNC_MS
 
     /** PROTOCOL.md "Session start" step 3, in order. */
     private fun sendSessionState() {
         clearStateTracking()
         for (key in STATE_KEYS) currentState(key)?.let { sendState(it, force = true) }
-        // Start from a clean slate so ids from an earlier session cannot linger on the watch.
-        send(Out.notifyClear(0))
-        NotificationRelay.snapshot(Protocol.MAX_SESSION_NOTIFICATIONS).forEach(::send)
+        sendCalendar()
+        sendNotificationSnapshot()
         CallBridge.sessionMessage()?.let(::send)
         send(Out.request("HISTORY"))
+    }
+
+    private fun sendNotificationSnapshot() {
+        send(Out.notifyClear(0))
+        NotificationRelay.snapshot(Protocol.MAX_SESSION_NOTIFICATIONS).forEach(::send)
     }
 
     private fun settingsMessage(): OutMessage =
@@ -604,8 +625,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     }
 
     private fun sendCalendar() {
-        // eventMessage() also arms the wake alarm for the event's start: only while connected.
-        if (sessionActive) sendState(calendar.eventMessage())
+        if (!sessionActive) return
+        calendar.refresh { event ->
+            sendState(event)
+            releaseWorkLockIfIdle()
+        }
     }
 
     private fun onPhoneState(kind: PhoneStateBridge.Kind) {
@@ -648,7 +672,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         }
         when (tag) {
             ALARM_TICK -> {
-                alarms.schedule(ALARM_TICK, PowerPolicy.TICK_MS)
+                alarms.schedule(ALARM_TICK, tickIntervalMs())
                 sendCalendar()
                 if (System.currentTimeMillis() - lastTimeSyncMs > PowerPolicy.TIME_RESYNC_MS) {
                     sendState(phone.timeMessage(), force = true)
@@ -661,14 +685,14 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     /** Let the CPU sleep again once the alarm's BLE writes are finished. */
     private fun releaseWorkLockIfIdle() {
-        if (channel.pendingCount == 0) releaseWakeLock(workWakeLock)
+        if (channel.pendingCount == 0 && !calendar.loading) releaseWakeLock(workWakeLock)
     }
 
     /** Non-state messages: sent once, dropped if there is no session or a transfer runs. */
     private fun send(message: OutMessage) {
         if (!sessionActive) return
         if (ota.blocksTraffic) {
-            Log.i(TAG, "Firmware transfer running; not sending $message")
+            Log.i(TAG, "Firmware transfer running; not sending ${message.type}")
             return
         }
         channel.send(message)
@@ -851,13 +875,12 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
         /** Far above the ids the notification relay hands out in practice. */
         private const val TEST_NOTIFICATION_ID = 65535
-        private const val ACTION_STOP = "com.james.epaperwatch.STOP"
         private const val ACTION_RECONNECT = "com.james.epaperwatch.RECONNECT"
         private const val ACTION_STOP_FIND_PHONE = "com.james.epaperwatch.STOP_FIND_PHONE"
 
         /** State keys in PROTOCOL.md session-start order. */
         private val STATE_KEYS =
-            listOf(KEY_TIME, "SETTINGS", "PHONE", "NEXT_ALARM", "EVENT", "SUN", "BUTTONS", KEY_MUSIC)
+            listOf(KEY_TIME, "SETTINGS", KEY_PHONE, "NEXT_ALARM", "EVENT", "SUN", "BUTTONS", KEY_MUSIC)
 
         /** The running service, if any. Only touched on the main thread. */
         @SuppressLint("StaticFieldLeak")

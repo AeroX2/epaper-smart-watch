@@ -69,6 +69,12 @@ class OtpRedactorTest {
             OtpRedactor.redact("Enter code 482913 to confirm payment of \$2500"),
         )
 
+    @Test fun codeFollowedByCommaAndMinutesIsMasked() =
+        assertEquals(
+            "Your code is ******,10 min valid",
+            OtpRedactor.redact("Your code is 123456,10 min valid"),
+        )
+
     // ---- must be left alone ----
 
     @Test fun noKeyword() = same("Meeting moved to room 2025, bring 1234 flyers")
@@ -82,6 +88,8 @@ class OtpRedactorTest {
     @Test fun priceWithSymbol() = same("Use code SAVE and pay \$1299 today")
 
     @Test fun priceWithDecimals() = same("Promo code applied: total 1234.50")
+
+    @Test fun priceWithCommaDecimalsAndCurrency() = same("Promo code applied: total 1234,50 EUR")
 
     @Test fun priceWithCurrencyCode() = same("Discount code used, you paid 2500 USD")
 

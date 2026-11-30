@@ -1,5 +1,6 @@
 package com.james.epaperwatch.logs
 
+import com.james.epaperwatch.protocol.InMessage
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,5 +82,18 @@ class LogStreamTest {
     @Test fun erasedSeqIsRejected() {
         val r = ByteArray(32) { 0xFF.toByte() }
         assertTrue(LogStream(32).accept(byteArrayOf(0) + r) is LogStream.Result.Broken)
+    }
+
+    @Test fun endChecksTheCountAndLastSequenceOfThisRequest() {
+        val stream = LogStream(32)
+        stream.accept(byteArrayOf(0) + record(40) + record(42))
+        fun end(wire: String) = stream.endError(InMessage.parse(wire.toByteArray())!!)
+        assertEquals(null, end("LOG_STATE|END|2|42"))
+        assertTrue(end("LOG_STATE|END|3|43") != null)
+        assertTrue(end("LOG_STATE|END|2|43") != null)
+        assertTrue(end("LOG_STATE|END|3|42") != null)
+        assertTrue(end("LOG_STATE|END|garbled|42") != null)
+        val empty = LogStream(32)
+        assertEquals(null, empty.endError(InMessage.parse("LOG_STATE|END|0|102".toByteArray())!!))
     }
 }

@@ -85,7 +85,7 @@ class OtaManager(
         )
     }
     private val reportTimeout = Runnable {
-        finish(Phase.DONE, "The watch restarted but sent no install report. " +
+        finish(Phase.FAILED, "Could not confirm installation. The watch restarted but sent no install report. " +
             "Check the firmware version below.")
     }
 
@@ -146,7 +146,7 @@ class OtaManager(
         when (OtaState.phase) {
             Phase.REQUESTING, Phase.WAITING_CONFIRM, Phase.SENDING, Phase.VERIFYING ->
                 failTransfer("Update cancelled.", abort = true)
-            Phase.DONE, Phase.FAILED -> OtaState.setPhase(Phase.IDLE, "")
+            Phase.DONE, Phase.FAILED -> OtaState.dismiss()
             Phase.INSTALLING, Phase.IDLE -> Unit // the install cannot be stopped from here
         }
     }
@@ -182,16 +182,27 @@ class OtaManager(
                 )
                 handler.postDelayed(installTimeout, INSTALL_TIMEOUT_MS)
             }
-            // Reported once in the first session after the reboot (also if this app was
-            // restarted meanwhile and no longer remembers the transfer).
-            "INSTALLED" -> if (OtaState.phase == Phase.INSTALLING || !OtaState.busy) {
-                finish(Phase.DONE, "The update was installed.")
-            }
-            "FAILED" -> if (OtaState.phase == Phase.INSTALLING || !OtaState.busy) {
-                finish(Phase.FAILED, describeInstallFailure(detail))
-            }
+            "INSTALLED", "FAILED" -> receiveInstallResult(state, detail, m)
             else -> Log.w(TAG, "Unknown OTA_STATE: $m")
         }
+    }
+
+    private fun receiveInstallResult(state: String, detail: String, message: InMessage) {
+        if (OtaState.busy && OtaState.phase != Phase.INSTALLING) return
+        // Older firmware sends no CRC and does not support result acknowledgements.
+        val crc = if (message.has(2)) {
+            message.str(2).toLongOrNull()?.takeIf { it in 0..0xFFFFFFFFL } ?: return
+        } else null
+        val activeCrc = image?.crc32
+        if (crc != null && activeCrc != null && activeCrc != crc) return
+        if (state == "INSTALLED" && detail == "1") {
+            finish(Phase.DONE, "The update was installed.")
+        } else if (state == "FAILED") {
+            finish(Phase.FAILED, describeInstallFailure(detail))
+        } else {
+            return
+        }
+        if (crc != null) host.sendControl(Out.otaReportAck(crc))
     }
 
     /** The BLE link (or the session on it) ended. */

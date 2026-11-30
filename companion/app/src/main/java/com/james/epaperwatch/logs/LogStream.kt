@@ -1,5 +1,6 @@
 package com.james.epaperwatch.logs
 
+import com.james.epaperwatch.protocol.InMessage
 import java.util.zip.CRC32
 
 /**
@@ -23,6 +24,8 @@ class LogStream(private val recordSize: Int) {
     private val partial = ByteArray(recordSize)
     private var partialLength = 0
     private var broken = false
+    private var recordCount = 0
+    private var lastSequence = 0L
 
     /** Bytes of an unfinished record are pending (the stream must not end here). */
     val hasPartial: Boolean get() = partialLength > 0
@@ -45,10 +48,25 @@ class LogStream(private val recordSize: Int) {
                 val record = partial.copyOf()
                 partialLength = 0
                 if (!valid(record)) return fail("a record failed its checksum")
+                recordCount++
+                lastSequence = LogBytes.seq(record)
                 records += record
             }
         }
         return Result.Records(records)
+    }
+
+    /** END counts every record in this request, including an overlap already stored. */
+    fun endError(message: InMessage): String? {
+        val count = message.str(1).toIntOrNull()
+        val last = message.str(2).toLongOrNull()
+        return when {
+            hasPartial -> "the last record was cut short"
+            count == null || last == null || last !in 0..0xFFFFFFFFL -> "invalid log end"
+            count != recordCount -> "received $recordCount records, the watch sent $count"
+            count > 0 && last != lastSequence -> "ended at #$lastSequence, the watch at #$last"
+            else -> null
+        }
     }
 
     private fun fail(why: String): Result {

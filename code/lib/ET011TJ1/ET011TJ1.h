@@ -69,6 +69,10 @@ class ET011TJ1 {
                    const uint8_t* previous_framebuffer, size_t stride_bytes,
                    Print& out);
 
+  // Quick black/white update between two solid frames (true = black 0xFF,
+  // false = white 0x00) without requiring 7,200-byte framebuffers.
+  bool showSolidKw(bool black, bool previous_black, Print& out);
+
   int busyLevel() const;
 
  private:
@@ -101,13 +105,20 @@ class ET011TJ1 {
   void holdInReset();
 
   void writeCommand(uint8_t command);
+  void writeCommandDataInTransaction(uint8_t command, const uint8_t* data,
+                                     size_t length);
   void writeCommandData(uint8_t command, const uint8_t* data, size_t length);
   void writePattern(uint8_t command, ET011TJ1Pattern pattern,
                     bool inverted = false);
   void writeFramebuffer(uint8_t command, const uint8_t* framebuffer,
                         size_t stride_bytes, bool inverted = false);
 
+  bool showFrameKwImpl(const uint8_t* framebuffer,
+                       const uint8_t* previous_framebuffer,
+                       size_t stride_bytes, uint8_t fill_byte,
+                       uint8_t previous_fill_byte, Print& out);
   void writeKwLine(uint8_t command, const uint8_t* row);
+  void writeKwSolidLine(uint8_t command, uint8_t fill_byte);
 
   bool waitReady(uint32_t timeout_ms);
   bool waitBusyCycle(uint32_t assert_timeout_ms, uint32_t ready_timeout_ms);

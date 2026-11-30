@@ -55,8 +55,9 @@ A staged update is installed when `magic`, `format` and `header_crc32` are right
 `ready` == "REDY", `result` == `0xFFFFFFFF`, and `image_size` is 8…761856. Then:
 
 1. Read the image back from external flash and check `image_crc32`. Check its vector
-   table the same way `applicationIsValid()` does (stack in SRAM, reset vector inside
-   `0x08010000`–`0x080C9FFF`, thumb bit set). On failure write `result` 2 (CRC) or
+   table (stack in SRAM and Thumb reset entry within the supplied code). At byte 316
+   the linker places `EPW1` and the little-endian vector address. It must be
+   `0x08010000` for OTA. On failure write `result` 2 (CRC) or
    3 (bad image) and continue to the normal boot — the internal application is untouched.
 2. Erase the internal pages the image covers, program it, and verify the internal copy
    against `image_crc32`. On a flash error or mismatch, retry the whole step once; if it
@@ -67,7 +68,9 @@ If power is lost during step 2, `result` is still erased, so the next boot repea
 install. Result codes: `1` installed, `2` staged CRC mismatch, `3` not a valid image,
 `4` internal program/verify failed.
 
-The application reports a non-erased `result` to the phone (`OTA_STATE|INSTALLED|1` or
-`OTA_STATE|FAILED|<code>`) in the next session and then erases the header sector. If the
-application boots and finds `ready` set but `result` still erased, the installed
-bootloader predates OTA support: it reports `OTA_STATE|FAILED|0` and erases the header.
+The application sends `OTA_STATE|INSTALLED|1|<crc32>` or
+`OTA_STATE|FAILED|<code>|<crc32>` on each HELLO. The result stays in flash until
+the phone sends a matching `OTA_REPORT_ACK|<crc32>` or a new update is accepted.
+When an older bootloader leaves a ready image unattempted, the application writes
+result 0 to disarm it and reports the failure. If recording that result fails, it
+erases the stale header and retains the failure in RAM.

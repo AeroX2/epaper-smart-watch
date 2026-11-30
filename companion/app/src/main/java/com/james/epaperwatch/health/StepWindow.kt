@@ -35,6 +35,19 @@ class StepWindow private constructor(
             null
         }
 
+        /** Dated history plus any newer STATUS for today. Legacy status has no date. */
+        fun knownSteps(
+            history: List<Pair<String, Int>>, today: LocalDate,
+            statusDay: LocalDate? = null, statusSteps: Int = 0,
+        ): Map<LocalDate, Int> {
+            val days = history.mapNotNull { (key, steps) ->
+                parseDay(key)?.let { it to steps }
+            }.toMap()
+            return if (statusDay == today && isWritable(statusSteps)) {
+                days + (today to maxOf(days[today] ?: 0, statusSteps))
+            } else days
+        }
+
         /**
          * The window for [day] in [zone] as seen at [now], or null when nothing may be
          * written: the day has not started yet (or [now] is exactly its first instant), so

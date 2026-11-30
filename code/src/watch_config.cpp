@@ -62,18 +62,19 @@ bool WatchConfigStore::readCopy(uint8_t kind, uint8_t copy, uint8_t* payload,
                                 uint32_t& sequence) {
   uint8_t record[MAX_RECORD];
   const uint32_t address = sectorAddress(kind, copy);
-  if (!flash_->read(address, record, HEADER_SIZE)) {
-    return false;
+  uint16_t stored_length = 0;
+  flash_->acquire();
+  bool ok = flash_->read(address, record, HEADER_SIZE);
+  if (ok) {
+    stored_length = static_cast<uint16_t>(record[6] | (record[7] << 8));
+    ok = watchReadLe32(record) == RECORD_MAGIC && record[4] == kind &&
+         record[5] == RECORD_VERSION && stored_length != 0 &&
+         stored_length <= MAX_PAYLOAD &&
+         flash_->read(address + HEADER_SIZE, record + HEADER_SIZE,
+                      stored_length + 4U);
   }
-  const uint16_t stored_length =
-      static_cast<uint16_t>(record[6] | (record[7] << 8));
-  if (watchReadLe32(record) != RECORD_MAGIC || record[4] != kind ||
-      record[5] != RECORD_VERSION || stored_length == 0 ||
-      stored_length > MAX_PAYLOAD) {
-    return false;
-  }
-  if (!flash_->read(address + HEADER_SIZE, record + HEADER_SIZE,
-                    stored_length + 4U)) {
+  flash_->release();
+  if (!ok) {
     return false;
   }
   const size_t body = HEADER_SIZE + stored_length;

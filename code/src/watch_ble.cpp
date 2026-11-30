@@ -15,7 +15,7 @@
 #include "watch_version.h"
 #include "watch_watchdog.h"
 
-// Receive FIFO indices and flags of STM32duinoBLE 1.4.2's shared-memory
+// Receive FIFO indices and flags of STM32duinoBLE 1.5.0's shared-memory
 // transport (utility/HCISharedMemTransport.cpp). They are read here, never
 // written, to answer "is there controller traffic waiting?" without calling
 // into the library, whose own available() re-enables interrupts.
@@ -137,7 +137,7 @@ bool parseFlag(const char* field, int32_t& value) {
 
 // Link encryption ("SECURE LINK", off by default)
 //
-// STM32duinoBLE 1.4.2 implements LE Secure Connections "Just Works" pairing
+// STM32duinoBLE 1.5.0 implements LE Secure Connections "Just Works" pairing
 // in the host and exposes the long-term key through setStoreLTK/setGetLTK.
 // Its BLEEncryption characteristic permission is NOT used here: when an
 // unencrypted peer writes to such a characteristic the library copies the
@@ -252,6 +252,8 @@ void WatchBle::end(Print& out) {
   connected_ = false;
   last_seq_ = 0;
   last_refusal_ms_ = 0;
+  inbound_head_ = 0;
+  inbound_count_ = 0;
   clearOutbound();
   out.println(F("BLE stopped."));
 }
@@ -271,14 +273,10 @@ void WatchBle::poll() {
   BLE.poll();
   const bool now_connected = BLE.connected();
   if (connected_ && !now_connected) {
-    clearOutbound();
-    last_seq_ = 0;
-    disconnected_event_ = true;
-    // The library has already re-enabled advertising with the interval that
-    // was last programmed; ask for a fast window so the phone finds us.
-    adv_boost_pending_ = true;
+    handleDisconnect();
+  } else {
+    connected_ = now_connected;
   }
-  connected_ = now_connected;
   drainOutbound();
   busy_ = false;
 }
@@ -524,11 +522,19 @@ uint32_t WatchBle::msUntilAdvertisingService() const {
 }
 
 void WatchBle::updateBattery(uint8_t percent) {
-  if (!ready_ || percent == last_battery_) {
+  if (!ready_ || busy_ || percent == last_battery_) {
     return;
   }
-  last_battery_ = percent;
-  battery_level.writeValue(percent);
+  if (connected_ &&
+      (!linkUsable() || !HCI.aclBufferFree() || transportBusy())) {
+    return;
+  }
+  busy_ = true;
+  const int written = battery_level.writeValue(percent);
+  busy_ = false;
+  if (written != 0 || !connected_) {
+    last_battery_ = percent;
+  }
 }
 
 bool WatchBle::ready() const {
@@ -659,7 +665,7 @@ WatchBle::ParseResult WatchBle::parse(char* const* fields, uint8_t count,
   } else if (strcmp(type, "TIME") == 0) {
     if (!parseUnsigned(field(1), update.utc) || update.utc < 946684800UL ||
         !parseInteger(field(2), -86400, 86400, n[0]) ||
-        !parseInteger(field(3), 0, INT32_MAX, n[2]) ||
+        !parseUnsigned(field(3), update.transition_utc) ||
         !parseInteger(field(4), -86400, 86400, n[1])) {
       return ParseResult::Parse;
     }
@@ -753,6 +759,11 @@ WatchBle::ParseResult WatchBle::parse(char* const* fields, uint8_t count,
     update.type = PhoneUpdateType::OtaEnd;
   } else if (strcmp(type, "OTA_ABORT") == 0) {
     update.type = PhoneUpdateType::OtaAbort;
+  } else if (strcmp(type, "OTA_REPORT_ACK") == 0) {
+    if (field(1)[0] == '\0' || !parseUnsigned(field(1), update.utc)) {
+      return ParseResult::Parse;
+    }
+    update.type = PhoneUpdateType::OtaReportAck;
   } else if (strcmp(type, "LOG_BEGIN") == 0) {
     // LOG_BEGIN|POWER or CLIMATE|after_seq|bytes per notification
     if (strcmp(field(1), "POWER") == 0) {
@@ -839,6 +850,18 @@ void WatchBle::clearOutbound() {
   sending_offset_ = 0;
 }
 
+void WatchBle::handleDisconnect() {
+  clearOutbound();
+  inbound_head_ = 0;
+  inbound_count_ = 0;
+  last_seq_ = 0;
+  connected_ = false;
+  disconnected_event_ = true;
+  // The library has already re-enabled advertising with the interval that
+  // was last programmed; ask for a fast window so the phone finds us.
+  adv_boost_pending_ = true;
+}
+
 // Sends queued messages in order, fragmenting as PROTOCOL.md requires: a
 // message of at most 20 bytes goes out as is; a longer one as chunks of at
 // most 19 payload bytes, each prefixed '+', the last one '='. The message
@@ -848,7 +871,11 @@ void WatchBle::drainOutbound() {
   if (!connected_ || !watch_to_phone.subscribed()) {
     return;
   }
-  while (true) {
+  constexpr uint8_t MAX_CHUNKS_PER_CALL = 4;
+  for (uint8_t chunks = 0; chunks < MAX_CHUNKS_PER_CALL; ++chunks) {
+    if (!HCI.aclBufferFree() || transportBusy()) {
+      return;
+    }
     if (!sending_active_) {
       if (outbound_count_ == 0) {
         return;
@@ -883,17 +910,16 @@ void WatchBle::drainOutbound() {
       memcpy(chunk + 1, sending_.data + sending_offset_, consumed);
       chunk_length = consumed + 1;
     }
-    // Account for the chunk before sending it, for the same re-entrancy
-    // reason as the pop above.
+    if (watch_to_phone.writeValue(chunk, static_cast<int>(chunk_length)) ==
+        0) {
+      if (!BLE.connected()) {
+        handleDisconnect();
+      }
+      return;
+    }
     sending_offset_ = static_cast<uint8_t>(sending_offset_ + consumed);
     if (sending_offset_ >= sending_.length) {
       sending_active_ = false;
-    }
-    if (watch_to_phone.writeValue(chunk, static_cast<int>(chunk_length)) ==
-        0) {
-      // Link dropped mid-send; poll() clears the queue on disconnect.
-      sending_active_ = false;
-      return;
     }
     ++tx_notifications_;
     // HCI flow control may spin briefly while controller buffers drain.

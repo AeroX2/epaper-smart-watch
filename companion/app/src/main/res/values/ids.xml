@@ -1,0 +1,7 @@
+<resources>
+    <item name="dashboard_scroll" type="id" />
+    <item name="app_filter_scroll" type="id" />
+    <item name="firmware_scroll" type="id" />
+    <item name="logs_scroll" type="id" />
+    <item name="health_rationale_scroll" type="id" />
+</resources>

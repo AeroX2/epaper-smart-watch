@@ -66,16 +66,8 @@ bool WatchDisplayController::renderImpl(Print& out,
   // earlier partial updates. Then white -> new screen drives the new blacks.
   bool quick_clean = false;
   if (clean_refresh && kw_mode_) {
-    static const uint8_t white[sizeof(previous_framebuffer_)]{};  // all 0x00
-    static uint8_t all_black[sizeof(previous_framebuffer_)];
-    static bool black_ready = false;
-    if (!black_ready) {
-      memset(all_black, 0xFF, sizeof(all_black));
-      black_ready = true;
-    }
     out.println(F("Cleaning: all-black -> white -> new screen (quick)"));
-    if (display_.showFrameKw(white, all_black, WatchUi::framebufferStride(),
-                             out)) {
+    if (display_.showSolidKw(false, true, out)) {
       memset(previous_framebuffer_, 0, sizeof(previous_framebuffer_));
       quick_clean = true;
     } else {
@@ -114,6 +106,10 @@ bool WatchDisplayController::active() const {
 }
 
 bool WatchDisplayController::clockMinuteChanged() const {
+  if (model_.call_active || model_.notification_peek ||
+      model_.ota_screen != OtaScreen::None || model_.timer_ringing) {
+    return false;
+  }
   return active_ && ui_.screen() == WatchScreen::Clock &&
          model_.minute != last_rendered_minute_;
 }

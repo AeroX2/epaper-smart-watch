@@ -59,8 +59,11 @@ usbc*
 # KiCad DRC/ERC report files
 *.rpt
 
-# Generated 3D model exports and previews. Keep editable FreeCAD .FCStd sources.
+# Generated 3D model exports and previews. Keep editable FreeCAD .FCStd sources,
+# the ready-to-slice case 3MF, and the custom PCB 3D STEP models.
 *.3mf
+!case/case.3mf
 *.step
+!pcb/ProjectLibrary.3dshapes/*.step
 *.stl
 *-preview.png

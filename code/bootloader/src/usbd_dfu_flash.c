@@ -207,8 +207,8 @@ uint16_t FLASH_If_Erase(uint32_t Add)
   /* Unlock the Flash to enable the flash control register access */
   HAL_FLASH_Unlock();
 
-  /* Clear OPTVERR bit set on virgin samples */
-  __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_OPTVERR);
+  /* Clear stale flash error flags (including OPTVERR set on virgin samples) */
+  __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_SR_ERRORS);
 
   /* Get the number of sector to erase from 1st sector */
   eraseinitstruct.TypeErase = FLASH_TYPEERASE_PAGES;
@@ -245,8 +245,11 @@ uint16_t FLASH_If_Write(uint8_t *src, uint8_t *dest, uint32_t Len)
     return 1U;
   }
 
-  /* Clear OPTVERR bit set on virgin samples */
-  __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_OPTVERR);
+  /* Unlock the Flash to enable the flash control register access */
+  HAL_FLASH_Unlock();
+
+  /* Clear stale flash error flags (including OPTVERR set on virgin samples) */
+  __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_SR_ERRORS);
 
   for (i = 0U; i < programmed_length; i += 8U)
   {
@@ -318,14 +321,14 @@ uint16_t FLASH_If_GetStatus(uint32_t Add, uint8_t Cmd, uint8_t *buffer)
   {
     case DFU_MEDIA_PROGRAM:
     buffer[1] = (uint8_t)FLASH_PROGRAM_TIME;
-    buffer[2] = (uint8_t)(FLASH_PROGRAM_TIME << 8);
+    buffer[2] = (uint8_t)(FLASH_PROGRAM_TIME >> 8);
     buffer[3] = 0;
     break;
 
     case DFU_MEDIA_ERASE:
     default:
     buffer[1] = (uint8_t)FLASH_ERASE_TIME;
-    buffer[2] = (uint8_t)(FLASH_ERASE_TIME << 8);
+    buffer[2] = (uint8_t)(FLASH_ERASE_TIME >> 8);
     buffer[3] = 0;
     break;
   }

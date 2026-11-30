@@ -41,8 +41,6 @@ class WatchButtons {
   static bool validLayout(const uint8_t roles[BUTTON_COUNT]);
   bool setLayout(const uint8_t roles[BUTTON_COUNT]);
   const uint8_t* layout() const { return roles_; }
-  // Top-left Home, top-right Previous, bottom-left Select, bottom-right Next.
-  static const uint8_t DEFAULT_LAYOUT[BUTTON_COUNT];
 
  private:
   static constexpr uint32_t DEBOUNCE_MS = 35;
@@ -56,6 +54,7 @@ class WatchButtons {
   volatile bool down_[BUTTON_COUNT]{};
   volatile uint32_t edge_ms_[BUTTON_COUNT]{};
   volatile bool shared_held_ = false;
+  volatile bool shared_ignoring_ = false;
   volatile uint32_t shared_ignore_until_ms_ = 0;
   WatchButtonEvent queue_[QUEUE_CAPACITY]{};
   volatile uint8_t queue_head_ = 0;

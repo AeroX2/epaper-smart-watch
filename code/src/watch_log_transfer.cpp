@@ -10,6 +10,7 @@ WatchLogTransfer::WatchLogTransfer(WatchBle& ble, WatchFlashRing& power,
 void WatchLogTransfer::begin(uint8_t log, uint32_t after_seq,
                              uint16_t packet_bytes, bool busy, Print& out) {
   active_ = false;
+  waiting_ = false;
   final_pending_ = false;
   WatchFlashRing& ring = log == LOG_CLIMATE ? climate_ : power_;
   if (busy) {
@@ -64,6 +65,7 @@ void WatchLogTransfer::begin(uint8_t log, uint32_t after_seq,
 }
 
 void WatchLogTransfer::abort(Print& out) {
+  waiting_ = false;
   if (active_) {
     active_ = false;
     final_pending_ = false;
@@ -73,6 +75,7 @@ void WatchLogTransfer::abort(Print& out) {
 
 void WatchLogTransfer::onDisconnect() {
   active_ = false;
+  waiting_ = false;
   final_pending_ = false;
 }
 
@@ -99,6 +102,7 @@ void WatchLogTransfer::service(Print& out) {
   // Text messages first: the phone must see START before the data, and END
   // after it, and ACKs must not wait behind a long transfer.
   if (!ble_.outboundIdle()) {
+    waiting_ = false;
     return;
   }
   if (!ble_.logSubscribed()) {
@@ -174,6 +178,7 @@ void WatchLogTransfer::finish(Print& out) {
 }
 
 void WatchLogTransfer::fail(const char* reason, Print& out) {
+  waiting_ = false;
   snprintf(final_, sizeof(final_), "LOG_STATE|ERROR|%s", reason);
   final_pending_ = true;
   progress_ms_ = millis();

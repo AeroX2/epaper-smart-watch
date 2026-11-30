@@ -8,6 +8,16 @@ Connect client (with kotlinx-coroutines for its suspend API) for step sync, and 
 
 ## Build, test and install
 
+Linux / macOS:
+
+```text
+cd companion
+./gradlew assembleDebug lintDebug testDebugUnitTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Windows (PowerShell):
+
 ```text
 cd companion
 .\gradlew.bat assembleDebug lintDebug testDebugUnitTest
@@ -15,10 +25,11 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
 Gradle 8.9 cannot run on JDK 25. If `java` on your PATH is JDK 25, point `JAVA_HOME` at a JDK 17 or 21
-for the build, for example `$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.3.9-hotspot"`.
+for the build, for example `export JAVA_HOME=/path/to/jdk-21` (POSIX) or
+`$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.3.9-hotspot"` (PowerShell).
 
-Targets Android 14 (API 34), minimum Android 8 (API 26). `android.useAndroidX=true` is set because of
-the Health Connect dependency.
+Targets Android 14 (API 34), minimum Android 8 (API 26). `android.useAndroidX=true` is set for the
+Health Connect and CameraX dependencies.
 
 Dependencies:
 
@@ -27,10 +38,19 @@ Dependencies:
   1.1.0 (and its release candidates) need compileSdk 36 and AGP 8.9.1. Move to the stable release
   when the toolchain is raised; `health/StepSync.kt` is the only file that uses it.
 - `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1`.
-- `junit:junit:4.13.2` (tests only).
+- `androidx.activity:activity:1.8.2` (camera remote activity / CameraX support).
+- `androidx.camera:camera-camera2:1.4.2`, `androidx.camera:camera-lifecycle:1.4.2`,
+  `androidx.camera:camera-view:1.4.2` (watch Camera remote preview and capture).
+- `com.google.guava:guava:33.2.1-android` (required by `ProcessCameraProvider.getInstance()`).
+- `junit:junit:4.13.2` (JVM unit tests); `androidx.test.ext:junit:1.2.1` and
+  `androidx.test:runner:1.6.2` (instrumented tests).
 
-JVM unit tests (`app/src/test`) cover the one-time-code redaction, watch → phone fragment
-reassembly, firmware image validation and the Health Connect day window.
+JVM unit tests (`app/src/test`) cover ringing-alarm sync (`AlarmSyncTest`), one-time-code redaction
+(`OtpRedactorTest`), sunrise/sunset calculation (`SunTimesTest`), Health Connect day windows
+(`StepWindowTest`), watch → phone fragment reassembly (`FragmentReassemblerTest`), battery and
+reconnect policies (`PowerPolicyTest`), log streaming, storage and CSV export (`LogStreamTest`,
+`LogStoreTest`, `LogCsvTest`), firmware image validation (`FirmwareImageTest`), button layout
+mapping (`ButtonLayoutTest`), and camera permissions (`CameraPermissionsTest`).
 
 ## Pairing and connection
 
@@ -87,13 +107,14 @@ a new auto-connect is issued.
 ### Session
 
 After `HELLO` is ACKed the phone sends `TIME` (UTC + zone offset incl. DST, and the next DST change),
-`SETTINGS` (the phone's stored copy), `PHONE`, `NEXT_ALARM`, `EVENT`, `SUN`, `BUTTONS`, `MUSIC`,
+`SETTINGS` (the phone's stored copy), `PHONE`, `NEXT_ALARM`, `EVENT`, `SUN` (when a coarse location
+is available and not in polar day/night), `BUTTONS`, `MUSIC`,
 `NOTIFY_CLEAR|0`, the newest five notifications (oldest first, `alert` 0), a ringing `CALL` if there
 is one, and `REQUEST|HISTORY`. If the watch never ACKs `HELLO`, the app drops the link and
 reconnects with backoff; after eight failed connections in a row it stops (see *Battery*).
 
-The watch's `HELLO` flags are shown on the status screen: link security (bit 1), Bluetooth update
-support (bit 2) and watch storage (bit 4).
+The watch's `HELLO` flags bitmask is shown on the status screen: link security (flag `1`), Bluetooth
+update support (flag `2`), watch storage (flag `4`), and log download support (flag `8`).
 
 ### Secure link (bonding)
 
@@ -122,7 +143,7 @@ as the download and the resulting messages are done (30 s at most). See *Battery
 | Feature | How |
 |---|---|
 | Time | Sent at session start, on time/date/time-zone changes (so about once a day, at midnight), and otherwise when the last one is 24 h old. |
-| Notifications | Notification listener. Skips this app, group summaries, ongoing and foreground-service notifications, media notifications, and the progress/transport/service/system/status categories. Only apps with a launcher icon are forwarded, so system notices (charging, USB, battery care) from Android System, System UI and other background services are skipped whatever their category. **Only messages and email** (on by default) further keeps just what the app itself marks as personal: the message, email, event, reminder or missed-call category, or a chat (MessagingStyle) layout; turn it off to forward every app. Identical re-posts are not resent, and content updates of one notification are sent at most every 10 s (the latest content wins). Each notification key gets a stable id (1–65535). `alert` is 1 only the first time a key is forwarded from a live post; content updates, session-start replays and filter changes are silent. Removal sends `NOTIFY_CLEAR`; dismissing on the watch cancels the Android notification. |
+| Notifications | Notification listener. Skips this app, group summaries, ongoing and foreground-service notifications, media notifications, and the progress/transport/service/system/status categories. Only apps with a launcher icon are forwarded, so system notices (charging, USB, battery care) from Android System, System UI and other background services are skipped whatever their category. **Only messages and email** (on by default) further keeps just what the app itself marks as personal: the message, email, event, reminder or missed-call category, or a chat (MessagingStyle) layout; turn it off to forward every app. Each forwarded notification keeps its ID (1–65535). Identical re-posts are ignored. A new arrival alerts the watch. Changed posts can alert again after 3 s when the posting app permits repeat alerts. Other live updates are sent silently at most once per 10 s. Reconnecting the listener or watch replays up to five notifications silently. Removing a notification on the phone clears it from the watch. Dismissing it on the watch leaves it on the phone and hides it from watch replays until the content changes. |
 | Per-app filter | **Choose apps** lists every app that has posted. Each app has a *forward* switch and a *hide text* option, which sends only the app name and title. |
 | One-time codes | When enabled (on by default), a 4–8 digit group (also `123 456` / `123-456`) is replaced with `*` only if a code word (code, OTP, verification, PIN, password, login, …) stands in the same sentence within about 48 characters, in the text or at the adjoining edge of the other field. Never masked: money (currency symbol/code next to it, or decimals), a year 1900–2099 next to a month or inside a date, and digit groups that are part of a phone-number-shaped run (9+ digits, or 7+ after a `+`). Prefixed codes such as `G-123456` are masked even without a code word. |
 | Calls | `CATEGORY_CALL` notifications: ringing → `CALL\|RING\|caller`, answered or removed → `CALL\|END`. `CALL_REJECT` uses `TelecomManager.endCall()` when *Reject calls from the watch* is on and the permission is granted (Android 9+). Otherwise it presses the notification's Decline button if there is one. |
@@ -134,7 +155,7 @@ as the download and the resulting messages are done (30 s at most). See *Battery
 | Find phone | `FIND_PHONE\|1` rings the default alarm sound on the alarm stream and vibrates, with a Stop notification. While it rings the alarm volume is raised to at least 70 % and put back afterwards (unless you changed it meanwhile). It stops on `FIND_PHONE\|0`, on Stop, after 2 min, or when the service stops. **Find watch** sends `FIND_WATCH`. |
 | Buttons | Four corner buttons pick each corner's role (Home / back, Next, Previous, Select); taking a role another corner has swaps them, and **Default layout** puts the watch's own layout back. Sent as `BUTTONS\|tl\|tr\|bl\|br` at once and at every session start; the watch stores it in flash. |
 | Test notification | **Send test notification** sends a made-up `NOTIFY` (id 65535, alert on) so the pop-up, alert tone and Messages app can be checked without waiting for a real message. |
-| Camera remote | The watch's Camera app. `CAMERA\|OPEN` opens a CameraX screen with the back camera (`CameraActivity`), also over the lock screen; the companion-device association is what lets it start from the background. If it has not appeared after 3 s a "Tap to open" notification is posted and the watch shows `TAP THE PHONE`. `CAMERA\|SHUTTER\|delay` beeps through the countdown and saves a JPEG to Pictures/E-Paper Watch; `CAMERA\|CLOSE` closes it. The screen reports `CAMERA\|state` back (opening, ready, countdown, saved count, error). The camera permission is asked for the first time it opens. CameraX adds AndroidX Activity, Camera and Guava to the dependencies. **Use Pixel Camera** (off by default) instead opens Pixel Camera (`INTENT_ACTION_STILL_IMAGE_CAMERA`, the `_SECURE` variant while locked) and presses its shutter through the optional `PixelCameraShutter` accessibility service, which its config limits to Pixel Camera's windows. It clicks the shutter by view id or description, else taps where it was last found; the countdown and beeps are this app's. Without the service enabled the own camera screen is used. |
+| Camera remote | The watch's Camera app. `CAMERA\|OPEN` opens a CameraX screen with the back camera (`CameraActivity`), also over the lock screen; the companion-device association is what lets it start from the background. If it has not appeared after 3 s a "Tap to open" notification is posted and the watch shows `TAP THE PHONE`. `CAMERA\|SHUTTER\|delay` beeps through the countdown and saves a JPEG to the gallery (Pictures/E-Paper Watch on Android 10+); `CAMERA\|CLOSE` closes it. The screen reports `CAMERA\|state` back (opening, ready, countdown, saved count, error). The first time it opens, it asks for camera access and, on Android 8–9, permission to save photos. CameraX adds AndroidX Activity, Camera and Guava to the dependencies. **Use Pixel Camera** (off by default) instead opens Pixel Camera (`INTENT_ACTION_STILL_IMAGE_CAMERA`, the `_SECURE` variant while locked) and presses its shutter through the optional `PixelCameraShutter` accessibility service, which its config limits to Pixel Camera's windows. It clicks the shutter by view id or description, else taps where it was last found; the countdown and beeps are this app's. Without the service enabled the own camera screen is used. |
 | Watch status | Shows battery %, voltage, charging state, firmware and flags (from `HELLO`), steps today, a 7-day step chart (`REQUEST\|HISTORY`) and the last sync time. |
 | Watch settings | Vibration, quiet mode and the notification alert tone (None/Chirp/Double/Rise/Fall/Triple). A change on the phone sends `SETTINGS`; choosing a tone while connected also sends `TONE_PREVIEW`. A `SETTINGS` from the watch updates the phone's copy. The phone's copy wins at session start; until a tone has been chosen on either side the phone omits the tone field (watch keeps its own). |
 | Health Connect | Optional step sync, see below. |
@@ -163,17 +184,21 @@ is used directly: its `createIntent()` is started with `startActivityForResult` 
 ### Firmware update over Bluetooth
 
 **Update watch firmware** opens a screen that picks a `.bin` with the system file picker and checks
-it before anything is sent: 8…761856 bytes, first word a stack pointer in `0x20000000`–`0x20030000`,
-second word a thumb reset vector in `0x08010000`–`0x080C9FFF`; a 16-byte DFU suffix is removed. It
+the file before sending it. The image must fit the 761856-byte application slot, have a stack in RAM
+and a Thumb reset entry in the supplied code. Its linker-written `EPW1` record at byte 316 must
+name the application address `0x08010000`. Unmarked older images can be installed over USB with
+their matching ELF. A 16-byte DFU suffix is removed before transfer. The screen
 shows the size, the CRC-32 and the watch's current firmware. Sending is enabled only while connected
 to a watch whose `HELLO` flags offer OTA (and that exposes the OTA data characteristic).
 
 The transfer runs in the link service, so it survives rotation, leaving the screen and the display
 turning off: `OTA_BEGIN` → accept on the watch → chunks of min(240, MTU − 7) bytes, each prefixed
 with its 4-byte offset, written with response one at a time through the same GATT queue → `OTA_END`
-→ `READY` → the watch installs and restarts (about half a minute; the watch switches
-Bluetooth back on by itself) → `INSTALLED` / `FAILED|code` in the next session, shown with the new firmware
-version. During a transfer the service holds a partial wake lock, requests high connection priority
+→ `READY` → the watch installs and restarts (about half a minute; if Bluetooth was on before the
+update, the watch restores it automatically from flash and the phone reconnects) → `INSTALLED` / `FAILED|code` in the next session, shown with the new firmware
+version. A missing install report leaves the update unconfirmed. The phone acknowledges the
+image CRC on receipt so the watch can discard the report. During a transfer the service holds a partial wake lock,
+requests high connection priority
 (only while data flows; balanced, then low power again afterwards), keeps the update screen's display on, and sends nothing else except
 `OTA_ABORT`; when a transfer ends without a restart the whole session state is sent again. Cancel
 sends `OTA_ABORT`. A link drop fails the transfer (the watch discards its copy); start again.
@@ -210,12 +235,12 @@ The decisions are pure functions in `link/PowerPolicy.kt` (tested in `PowerPolic
 
 | Message | Sent |
 |---|---|
-| Session start burst | Once per connection: `HELLO`, the eight state messages, `NOTIFY_CLEAR\|0`, up to five notifications, `REQUEST\|HISTORY`. Always complete, because a restarted watch has lost everything. |
+| Session start burst | Once per connection: `HELLO`, the state messages (`TIME`, `SETTINGS`, `PHONE`, `NEXT_ALARM`, `EVENT`, optional `SUN`, `BUTTONS`, `MUSIC`), `NOTIFY_CLEAR\|0`, up to five notifications, `REQUEST\|HISTORY`. Always complete, because a restarted watch has lost everything. |
 | `TIME` | Session start; time, date or zone change (the date change makes this daily); otherwise when the last ACKed one is 24 h old. The watch applies daylight saving by itself from the announced change. |
 | `PHONE` | Charging or Do Not Disturb changed; battery level moved 5 points from the value the watch has, or reached 100 %. Other `BATTERY_CHANGED` broadcasts (voltage, temperature) are ignored. |
 | `MUSIC` | Track, duration or play state changed; position off by more than 3 s from where the watch has counted to, at most once per 15 s. Callbacks are debounced for 0.5 s. Never periodic. |
 | `NOTIFY` | A new notification at once; content updates of the same notification at most every 10 s, latest content wins. Identical re-posts never. |
-| `EVENT`, `NEXT_ALARM`, `SETTINGS`, `BUTTONS` | Only when the value differs from the one the watch ACKed. |
+| `EVENT`, `NEXT_ALARM`, `SUN`, `SETTINGS`, `BUTTONS` | Only when the value differs from the one the watch ACKed. |
 | `REQUEST` | `HISTORY` once per session; `STATUS`/`HISTORY` otherwise only from the **Refresh status** button. No timer: the watch pushes `STATUS` itself. |
 | Resend of a dropped state message | After 5 s, doubling to 5 min until one gets through. |
 
@@ -254,19 +279,20 @@ the link service (reboot, app update) starts again. Just opening the app does no
 | `REQUEST_COMPANION_RUN_IN_BACKGROUND`, `REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND`, `REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE` | Companion device background behaviour and presence callbacks. |
 | `RECEIVE_BOOT_COMPLETED` | Start on boot. |
 | `VIBRATE` | Find phone. |
-| `WAKE_LOCK` | Firmware transfer and log download; a few seconds of periodic work in Doze. No runtime prompt. |
+| `WAKE_LOCK` | Firmware transfer, log download, and a few seconds of periodic work in Doze. No runtime prompt. |
 | `READ_CALENDAR` | Only when the calendar option is turned on. |
+| `ACCESS_COARSE_LOCATION` | Optional: approximate location for sunrise/sunset times (`SUN`) on the clock face. |
 | `ANSWER_PHONE_CALLS` | Only when *Reject calls from the watch* is turned on. |
-| `ACCESS_COARSE_LOCATION` | Only when the sunrise and sunset option is turned on (approximate, last known location). |
-| `CAMERA` | The first time the watch opens its Camera app. |
-| `WRITE_EXTERNAL_STORAGE` (≤9) | Saving camera-remote photos to Pictures; asked with the camera. |
-| Accessibility service (optional) | Only for the Pixel Camera option: presses its shutter. Enabled by hand in Android settings. |
+| `CAMERA` | Camera remote (`CameraActivity`): requested the first time the watch opens its Camera app. |
+| `WRITE_EXTERNAL_STORAGE` (≤ 9) | Saving photos from the camera remote to `Pictures/E-Paper Watch` on Android 8–9 (`maxSdkVersion="28"`). |
 | `android.permission.health.WRITE_STEPS` | Only when *Sync steps to Health Connect* is turned on (granted in Health Connect). |
 | Notification access (special) | Notifications, calls and media. |
+| Accessibility service (`PixelCameraShutter`, optional) | Only when *Use Pixel Camera* is turned on; scoped in XML to Pixel Camera windows to press its shutter. |
 
-No scan or fine-location permission is needed: the Companion Device chooser does the scanning.
+No Bluetooth scan or fine-location permission is needed: the Companion Device chooser does the scanning.
 The manifest also declares the Health Connect permission-rationale activity (for Android 9–13 and,
-through an activity alias, for Android 14+) and a `<queries>` entry for the Health Connect package.
+through an activity alias, for Android 14+) and `<queries>` entries for launcher apps, Health Connect,
+and Pixel Camera.
 
 ## Limitations
 

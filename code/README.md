@@ -118,7 +118,7 @@ real deadline (`WatchApplication::sleepBudgetMs()`), and `WatchPower` picks one 
 | Mode | What it is | When | Longest sleep |
 | --- | --- | --- | --- |
 | **Stop 2** ("deep sleep") | All high-speed clocks off, RTC on LSE, RAM and registers retained | No blocker in the table below | 10 s (the 20 s IWDG keeps counting in Stop) |
-| **Sleep** (`LowPower.idle()`) | CPU halted, 64 MHz clock tree, SMPS and all peripherals running | Any blocker set | 1 s, as before |
+| **Sleep** (main regulator on) | CPU halted, 64 MHz clock tree, SMPS and all peripherals running | Any blocker set | 1 s, as before |
 
 `millis()` is corrected from the RTC after either mode, so debounce, alarms and protocol timers
 see continuous time. The deadline is the earliest of: 10 ms while a button is being debounced/held,
@@ -239,9 +239,12 @@ Battery current, 130 mAh cell. "Refresh" is one e-paper update per minute on the
 3. Bluetooth off, on battery with a meter in series, a non-clock screen showing: wait 60 s after
    the last button press. Expect tens of microamps. Plug USB in and press `z`: Stop time should
    dominate "last minute", with about 6 wakes a minute, nearly all by RTC.
-4. Buttons respond from deep sleep; the clock face redraws on the minute.
-5. If the watch resets about 20 s after going quiet, `z` shows "watchdog reset YES" or
-   "Stop fault YES" and it stays in Sleep mode: the RTC wake-up from Stop is not working.
+4. On battery with Bluetooth off, leave the clock idle for a minute. Double-press Home:
+   the front light should turn on even when the first press wakes the watch. Let it idle
+   again, then press Select. The launcher should remain visible for ten seconds from
+   the press. The clock face should still redraw on the minute.
+5. If the watch resets about 20 s after going quiet inside Stop, `z` shows "Stop fault YES"
+   and it stays in Sleep mode: the RTC wake-up from Stop is not working.
 6. Bluetooth on, setting `1`: pairing, notifications and firmware update behave as before, and
    `z` reports "RF wake clock LSE".
 7. Only then try `2`: advertise, connect, leave it for an hour, send notifications, check `z`
@@ -264,6 +267,13 @@ alert tone (1-5) regardless of settings. `p` forgets the bonded phone (erases th
 wakes and Stop/Sleep/awake time over the last minute and since boot, what ended each Stop, and the
 fail-safe flags. `0` switches deep sleep off, `1` restores the default (Stop 2 only while Bluetooth
 is off) and `2` also allows it with the radio on; the choice is stored in the external flash.
+
+`c` dumps the power log as CSV (`tools/power_log.py` reads it) and `C` sent twice within 3 s erases
+it. `*` dumps the climate log as CSV (`tools/climate_log.py` reads it) and `#` twice erases it.
+`n` shows the next sample notification pop-up, `y` switches ordinary UI updates between the default
+quick 1-bpp refresh and the older GC fast waveform, and `%` hangs on purpose to test the watchdog
+and hang monitor. `j` prints the RTC, `@YYYY-MM-DDTHH:MM:SS` followed by Enter sets local RTC time,
+and `!HH:MM` followed by Enter sets a near-future test alarm.
 
 Press `f` to shut down the display booster, LED ring, vibration, buzzer, and BLE,
 then reboot into resident STM32 USB DFU. Ordinarily `tools/usb_dfu_update.py`
@@ -345,7 +355,7 @@ browsing, and never leave the current card while inside it.
 
 Implemented screens mirror the browser playground: clock, notification, timer, alarms, music,
 activity, find phone, camera, and settings (the BME280 temperature and humidity appear on the
-clock face; air pressure is only logged). Temperature, humidity, battery
+clock face; air pressure is read on the console and recorded in the climate log). Temperature, humidity, pressure, acceleration, battery
 percentage, battery voltage, time, timer state, alarms, and steps are live watch data. Phone
 notifications, time sync, and music metadata/control use the companion BLE link.
 
@@ -438,7 +448,8 @@ the watchdog, and the chip is in deep power-down except while an operation (or a
 transfer) holds it awake. A missing or dead chip reads as JEDEC `0xFFFFFF`/`0x000000` and every
 operation then fails immediately.
 
-`WatchConfigStore` (`watch_config.cpp`) keeps six records in `0x000000`-`0x00BFFF` (`0x00C000`-`0x00FFFF` is spare), each in a
+`WatchConfigStore` (`watch_config.cpp`) keeps six records in `0x000000`-`0x00BFFF`
+(`0x00C000`-`0x00FFFF` is spare), each in a
 pair of 4 KiB sectors (A/B). A save erases the sector that does not hold the newest valid copy,
 writes the record there with the next sequence number and a CRC-32, and reads it back, so losing
 power at any point leaves the previous copy intact. The exact layout is documented at the top of
@@ -449,9 +460,9 @@ power at any point leaves the previous copy intact. The exact layout is document
 | Settings | `0x0000` / `0x1000` | vibration, quiet, alert tone, secure link | only when a value changes |
 | Bond | `0x2000` / `0x3000` | bonded phone's identity address and link key | on pairing; erased by Forget phone or turning Secure link off |
 | Steps | `0x4000` / `0x5000` | today's day number and count, six archived days | at midnight roll-over, at most hourly while the count changes, about a minute after a step reset, and before a deliberate reboot |
-| Power | `0x6000` / `0x7000` | deep-sleep setting (console `0`/`1`/`2`) | when the console changes the setting, or Bluetooth is switched on or off |
-| Buttons | `0x8000` / `0x9000` | which PCB button is Home, Next, Previous and Select | when the layout is changed |
-| Alarm | `0xA000` / `0xB000` | the phone's next alarm and the last one the watch rang for | when either changes |
+| Power | `0x6000` / `0x7000` | deep-sleep setting (console `0`/`1`/`2`) and Bluetooth on/off state | when the console changes the setting, or Bluetooth is switched on or off |
+| Buttons | `0x8000` / `0x9000` | corner-to-role button mapping (`BUTTONS`) | when the companion changes the button layout |
+| Phone alarm | `0xA000` / `0xB000` | phone's next alarm time and last rung alarm (`NEXT_ALARM`) | when the next alarm changes or rings |
 
 Without the flash (or after a write fails, until the next boot) everything keeps working from RAM
 exactly as before. At boot the archived days are restored. Today's stored count is added back only
@@ -478,6 +489,7 @@ the contract shared with the Android companion; this section only summarises the
 | Phone to watch | `7BD10001-6B10-4A21-9D6A-3A56B35C1000` | 160 bytes |
 | Watch to phone | `7BD10002-6B10-4A21-9D6A-3A56B35C1000` | 160 bytes, sent as notifications of at most 20 |
 | OTA data (write with response) | `7BD10003-6B10-4A21-9D6A-3A56B35C1000` | 4-byte offset + up to 240 bytes |
+| Log data (notify) | `7BD10004-6B10-4A21-9D6A-3A56B35C1000` | 1-byte counter + raw log bytes (up to 240 bytes) |
 
 The custom service is `7BD10000-6B10-4A21-9D6A-3A56B35C1000`; the standard Battery Service is
 also exposed. Messages are printable ASCII with `|`-separated fields; any other byte received is
@@ -568,8 +580,9 @@ answers `OTA_STATE|UNSUPPORTED`. `WatchOta` (`watch_ota.cpp`) implements the wat
    area is erased just before the first byte goes into it, and the data is programmed before the
    write is acknowledged. `PROGRESS` is also sent every 16 KiB and at the end. 30 s without an
    accepted chunk ends the transfer with `ERROR|TIMEOUT`.
-4. `OTA_END`: the staged copy is read back and its size, CRC-32 and vector table checked, the
-   header is re-read, and only then the `ready` word is programmed and verified. `OTA_STATE|READY`
+4. `OTA_END`: the staged copy is read back and its size, CRC-32, vector table and linked
+   image address are checked. The header is re-read before the `ready` word is programmed
+   and verified. `OTA_STATE|READY`
    is queued, an "INSTALLING UPDATE / ABOUT 30 S / DO NOT UNPLUG" screen is drawn (the bootloader
    draws nothing while it installs), steps are saved, the flash is left awake and idle, and the
    watch resets through the normal boot path at least 2 s after `READY`.
@@ -577,18 +590,19 @@ answers `OTA_STATE|UNSUPPORTED`. `WatchOta` (`watch_ota.cpp`) implements the wat
    header sector; the running firmware is never touched. The e-paper is refreshed only for the
    prompt, 0/25/50/75 %, "verifying" and the final screen, and buttons are ignored during a
    transfer.
-6. At boot the header is read. A bootloader `result` is reported once after the next `HELLO`
-   (`OTA_STATE|INSTALLED|1` or `FAILED|<code>`) and the header sector is then erased. A header
-   that is `ready` but has no result (bootloader without update support) is erased immediately and
-   reported as `FAILED|0`; a header without `ready` (interrupted transfer) is just erased.
+6. At boot the header is read. The watch reports the result and image CRC after each
+   `HELLO`. It erases the header when the phone acknowledges that CRC. A ready header
+   with no result (bootloader without update support) is disarmed and reported as
+   failed with code 0. An interrupted transfer without `ready` is erased.
 
 See the [Android companion documentation](../companion/README.md) for setup.
 
 Before running `d`, `w`, or `k`, verify that display bus-select jumper JP1 bridges BS to GND
 (pins 1-2) for four-wire SPI. If the reset probe passes but power-on or refresh times out, inspect
 the GDR/RESE booster circuit and generated rails. The current schematic uses a 2.2 uH L1 while the
-ET011TJ1 reference circuit in `spooky.pdf` specifies 10 uH, so L1 is the first component value to
-verify if the controller logic works but the booster does not.
+ET011TJ1 reference circuit in [`pcb/datasheets/ET011TJ1-display.md`](../pcb/datasheets/ET011TJ1-display.md)
+specifies 10 uH, so L1 is the first component value to verify if the controller logic works but the
+booster does not.
 
 ## First hardware test sequence
 
@@ -597,10 +611,10 @@ verify if the controller logic works but the booster does not.
 3. Press `u` once. Use the right-hand buttons (PCB 2/3) to browse the cards; top-left
    (PCB 4) returns to the clock.
 4. Browse to Timer, press bottom-left (PCB 1) to enter it, adjust with the right-hand buttons,
-   then press bottom-left to start. Top-left backs out to the Timer card; a second press returns to the clock. Verify vibration/buzzer at zero,
-   button 1 snoozes, and button 4 dismisses.
+   then press bottom-left to start. Top-left backs out to the Timer card; a second press returns to
+   the clock. Verify vibration/buzzer at zero and that any button stops it (timers do not snooze).
 5. Set a near-future test alarm with `!HH:MM` (it stands in for the phone's next alarm until the
-   phone sends one), then test the same alarm controls.
+   phone sends one), then verify Select snoozes for 5 minutes and Home dismisses.
 6. Press `r`; wait for `BLE advertising as "E-Paper Watch"`.
 7. Install/open the companion, grant nearby-device and notification permissions, and Connect.
    Before that, check the boot log (or press `q`) for `External flash JEDEC ID 0x0B4016` and a
