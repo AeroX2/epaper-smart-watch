@@ -454,12 +454,12 @@ const L = {
 // (MonochromeCanvas::MAX_POLYGON_POINTS).
 const BACK_PEAK = [[8, 0], [32, 5], [48, 13], [59, 21], [67, 28], [69, 26], [73, 27],
                    [82, 20], [95, 12], [111, 4], [132, 0]];
-const BACK_SNOW = [[55, 18], [59, 21], [67, 28], [69, 26], [73, 27], [82, 20], [86, 18],
-                   [78, 14], [70, 19], [63, 14]];
 const FRONT_PEAK = [[68, 0], [100, 7], [122, 17], [138, 29], [147, 38], [151, 35],
                     [156, 37], [168, 28], [186, 16], [207, 6], [236, 0]];
-const FRONT_SNOW = [[133, 25], [138, 29], [147, 38], [151, 35], [156, 37], [168, 28],
-                    [172, 25], [165, 19], [159, 26], [152, 19], [146, 26], [139, 19]];
+// Snow covers the top 42% of each peak, down to a ragged line worked out
+// one column at a time. The seeds give the two peaks different edges.
+const SNOW_COVER = 0.42;
+const BACK_SNOW_SEED = 11, FRONT_SNOW_SEED = 29;
 
 const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -539,15 +539,32 @@ if (!night && now >= rise && now <= set) {
 // white sky and the peaks against a black one.
 const up = pts => pts.map(([x, h]) => [x, S - h]);
 const down = pts => pts.map(([x, h]) => [x, S + h * L.reflection]);
-function peak(rock, snow, shade) {
+// Height of a ridge in rows at column x, between its outline's points.
+function ridgeAt(rock, x) {
+  for (let i = 0; i + 1 < rock.length; i++) {
+    const [x0, h0] = rock[i], [x1, h1] = rock[i + 1];
+    if (x >= x0 && x <= x1) return h0 + (h1 - h0) * (x - x0) / (x1 - x0);
+  }
+  return 0;
+}
+// A triangle wave from -1 to 1, one cycle per unit.
+const triangle = v => 4 * Math.abs(v - Math.floor(v) - 0.5) - 1;
+function peak(rock, shade, seed) {
   c.fillPoly(up(rock), shade);
-  c.fillPoly(up(snow), 0);
+  // Snow from the ridge down to the snowline, one column at a time.
+  const snowline = Math.max(...rock.map(p => p[1])) * (1 - SNOW_COVER);
+  for (let x = rock[0][0]; x <= rock[rock.length - 1][0]; x++) {
+    const ridge = ridgeAt(rock, x);
+    const edge = snowline + 2.4 * triangle((x + seed) / 5) + 1.6 * triangle((x + seed * 3) / 13);
+    if (ridge <= edge) continue;
+    for (let y = Math.ceil(S - ridge); y <= Math.floor(S - edge); y++) c.pixel(x, y, false);
+  }
   for (let i = 0; i + 1 < rock.length; i++) {
     c.line(rock[i][0], S - rock[i][1], rock[i + 1][0], S - rock[i + 1][1], ink);
   }
 }
-peak(BACK_PEAK, BACK_SNOW, 50);
-peak(FRONT_PEAK, FRONT_SNOW, 100);
+peak(BACK_PEAK, 50, BACK_SNOW_SEED);
+peak(FRONT_PEAK, 100, FRONT_SNOW_SEED);
 c.fillPoly(down(BACK_PEAK), night ? "h3i" : "h3");
 c.fillPoly(down(FRONT_PEAK), "h2");
 c.line(0, S, 239, S, ink);

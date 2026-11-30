@@ -127,18 +127,31 @@ constexpr Height BACK_PEAK[] = {
     {8, 0},   {32, 5},  {48, 13}, {59, 21}, {67, 28}, {69, 26},
     {73, 27}, {82, 20}, {95, 12}, {111, 4}, {132, 0},
 };
-constexpr Height BACK_SNOW[] = {
-    {55, 18}, {59, 21}, {67, 28}, {69, 26}, {73, 27},
-    {82, 20}, {86, 18}, {78, 14}, {70, 19}, {63, 14},
-};
 constexpr Height FRONT_PEAK[] = {
     {68, 0},   {100, 7},  {122, 17}, {138, 29}, {147, 38}, {151, 35},
     {156, 37}, {168, 28}, {186, 16}, {207, 6},  {236, 0},
 };
-constexpr Height FRONT_SNOW[] = {
-    {133, 25}, {138, 29}, {147, 38}, {151, 35}, {156, 37}, {168, 28},
-    {172, 25}, {165, 19}, {159, 26}, {152, 19}, {146, 26}, {139, 19},
-};
+// Snow covers the top 42% of each peak, down to a ragged line worked out
+// one column at a time. The seeds give the two peaks different edges.
+constexpr float SNOW_COVER = 0.42f;
+constexpr int16_t BACK_SNOW_SEED = 11;
+constexpr int16_t FRONT_SNOW_SEED = 29;
+
+// Height of a ridge in rows at column x, between its outline's points.
+float ridgeAt(const Height* rock, uint8_t count, int16_t x) {
+  for (uint8_t i = 0; i + 1 < count; ++i) {
+    if (x >= rock[i].x && x <= rock[i + 1].x) {
+      return rock[i].rows + static_cast<float>(rock[i + 1].rows - rock[i].rows) *
+                                (x - rock[i].x) / (rock[i + 1].x - rock[i].x);
+    }
+  }
+  return 0.0f;
+}
+
+// A triangle wave from -1 to 1, one cycle per unit.
+float triangle(float value) {
+  return 4.0f * fabsf(value - floorf(value) - 0.5f) - 1.0f;
+}
 
 constexpr int16_t STARS[][2] = {
     {22, 70},   {16, 100},  {14, 112},  {215, 64},  {224, 96},  {222, 112},
@@ -1062,10 +1075,26 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     }
     canvas_.fillPolygon(points, count, shade);
   };
-  const auto peak = [&](const Height* rock, uint8_t rock_count,
-                        const Height* snow, uint8_t snow_count, Shade shade) {
+  const auto peak = [&](const Height* rock, uint8_t rock_count, Shade shade,
+                        int16_t seed) {
     fill(rock, rock_count, 1.0f, shade);
-    fill(snow, snow_count, 1.0f, Shade::White);
+    // Snow from the ridge down to the snowline, one column at a time.
+    int16_t top = 0;
+    for (uint8_t i = 0; i < rock_count; ++i) {
+      if (rock[i].rows > top) top = rock[i].rows;
+    }
+    const float snowline = top * (1.0f - SNOW_COVER);
+    for (int16_t x = rock[0].x; x <= rock[rock_count - 1].x; ++x) {
+      const float ridge = ridgeAt(rock, rock_count, x);
+      const float edge = snowline + 2.4f * triangle((x + seed) / 5.0f) +
+                         1.6f * triangle((x + seed * 3) / 13.0f);
+      if (ridge <= edge) continue;
+      const int16_t bottom = static_cast<int16_t>(floorf(S - edge));
+      for (int16_t y = static_cast<int16_t>(ceilf(S - ridge)); y <= bottom;
+           ++y) {
+        canvas_.pixel(x, y, false);
+      }
+    }
     for (uint8_t i = 0; i + 1 < rock_count; ++i) {
       canvas_.line(rock[i].x, SHORE_Y - rock[i].rows, rock[i + 1].x,
                    SHORE_Y - rock[i + 1].rows, ink);
@@ -1073,10 +1102,8 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   };
   constexpr uint8_t BACK_COUNT = sizeof(BACK_PEAK) / sizeof(BACK_PEAK[0]);
   constexpr uint8_t FRONT_COUNT = sizeof(FRONT_PEAK) / sizeof(FRONT_PEAK[0]);
-  peak(BACK_PEAK, BACK_COUNT, BACK_SNOW,
-       sizeof(BACK_SNOW) / sizeof(BACK_SNOW[0]), Shade::Dither50);
-  peak(FRONT_PEAK, FRONT_COUNT, FRONT_SNOW,
-       sizeof(FRONT_SNOW) / sizeof(FRONT_SNOW[0]), Shade::Black);
+  peak(BACK_PEAK, BACK_COUNT, Shade::Dither50, BACK_SNOW_SEED);
+  peak(FRONT_PEAK, FRONT_COUNT, Shade::Black, FRONT_SNOW_SEED);
   fill(BACK_PEAK, BACK_COUNT, -REFLECTION,
        night ? Shade::Rows3Inverse : Shade::Rows3);
   fill(FRONT_PEAK, FRONT_COUNT, -REFLECTION, Shade::Rows2);
