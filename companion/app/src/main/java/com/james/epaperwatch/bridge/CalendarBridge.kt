@@ -92,7 +92,7 @@ class CalendarBridge(
     /** Last known, unexpired event for the ordered session burst and state retries. */
     fun eventMessage(): OutMessage {
         val event = next?.takeIf { it.begin >= System.currentTimeMillis() && isEnabled() }
-        return Out.event((event?.begin ?: 0L) / 1000, event?.title)
+        return Out.event((event?.begin ?: 0L) / 1000, EventTitle.shorten(event?.title))
     }
 
     fun refresh(onReady: (OutMessage) -> Unit) {
@@ -155,5 +155,20 @@ class CalendarBridge(
         fun hasPermission(context: Context) =
             context.checkSelfPermission(Manifest.permission.READ_CALENDAR) ==
                 PackageManager.PERMISSION_GRANTED
+    }
+}
+
+/**
+ * The watch has two short lines for an event, so a title loses any bracketed aside:
+ * "Singles (Also corporate games training)" becomes "Singles". A title that is only
+ * a bracket is kept as it is.
+ */
+object EventTitle {
+    fun shorten(title: String?): String? {
+        if (title == null) return null
+        val cut = title.indexOfAny(charArrayOf('(', '['))
+        if (cut <= 0) return title
+        val kept = title.substring(0, cut).trimEnd(' ', '-', ':', ',', '/', '|')
+        return kept.ifBlank { title }
     }
 }
