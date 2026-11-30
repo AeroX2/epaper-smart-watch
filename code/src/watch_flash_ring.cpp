@@ -25,6 +25,11 @@ bool WatchFlashRing::valid(const uint8_t* record) const {
 bool WatchFlashRing::firstSeq(uint32_t sector, uint32_t& seq) const {
   uint8_t record[MAX_RECORD_SIZE];
   for (uint32_t i = 0; i < per_sector_; ++i) {
+    // An empty sector costs a read per slot. A start-up after a hang once
+    // spent over 14 s in this scan without a feed (cause unknown) and the
+    // watchdog reset it again; the loops are bounded, so feeding cannot turn
+    // a fault into an endless boot.
+    WatchWatchdog::feed();
     const uint32_t address = slotAddress(sector * per_sector_ + i);
     constexpr size_t prefix = sizeof(uint32_t);
     if (!flash_->read(address, record, prefix)) {
@@ -95,6 +100,7 @@ bool WatchFlashRing::recoverTail(uint32_t sector, uint32_t used_sectors) {
   uint32_t last_seq = 0;
   uint32_t valid_slots = 0;
   for (uint32_t i = 0; i < per_sector_; ++i) {
+    WatchWatchdog::feed();  // see firstSeq()
     const uint32_t slot = sector * per_sector_ + i;
     if (!flash_->read(slotAddress(slot), record, record_size_)) {
       return false;
