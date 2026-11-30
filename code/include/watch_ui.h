@@ -133,7 +133,7 @@ struct WatchUiModel {
   // (06:00 and 18:00 until it sends them). The lake clock's sky follows them.
   int16_t sunrise_minutes = 6 * 60;
   int16_t sunset_minutes = 18 * 60;
-  char event_title[29]{};
+  char event_title[45]{};
 
   bool phone_dnd = false;
   bool find_phone_active = false;

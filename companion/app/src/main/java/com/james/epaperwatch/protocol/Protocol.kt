@@ -199,7 +199,7 @@ object Out {
         if (utcSeconds <= 0) {
             OutMessage("EVENT", listOf("0", ""), "EVENT")
         } else {
-            OutMessage("EVENT", listOf(utcSeconds.toString(), t(title, 28)), "EVENT")
+            OutMessage("EVENT", listOf(utcSeconds.toString(), t(title, 44)), "EVENT")
         }
 
     /** Today's sunrise and sunset, minutes after local midnight. */

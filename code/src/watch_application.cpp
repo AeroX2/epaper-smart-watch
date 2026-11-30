@@ -1206,9 +1206,9 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       return alarm_.stopFromPhone(Serial);
     case PhoneUpdateType::Event: {
       const bool changed = model_.event_utc != update.utc ||
-                           strcmp(model_.event_title, update.text_a) != 0;
+                           strcmp(model_.event_title, update.text_c) != 0;
       model_.event_utc = update.utc;
-      copyPhoneText(model_.event_title, update.text_a);
+      copyPhoneText(model_.event_title, update.text_c);
       return changed && screen == WatchScreen::Clock;
     }
     case PhoneUpdateType::Sun: {

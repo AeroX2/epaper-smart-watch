@@ -704,7 +704,7 @@ WatchBle::ParseResult WatchBle::parse(char* const* fields, uint8_t count,
     update.type = PhoneUpdateType::NextAlarm;
   } else if (strcmp(type, "EVENT") == 0) {
     if (!parseUnsigned(field(1), update.utc)) return ParseResult::Parse;
-    copyField(update.text_a, field(2), 28);
+    copyField(update.text_c, field(2), 44);
     update.type = PhoneUpdateType::Event;
   } else if (strcmp(type, "SUN") == 0) {
     // At least an hour of day: polar days and nights are not sent.

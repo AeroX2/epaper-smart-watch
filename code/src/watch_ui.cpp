@@ -1341,7 +1341,7 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
     canvas_.fillPolygon(bolt, 7, ink ? Shade::Black : Shade::White);
   }
 
-  char buffer[48];
+  char buffer[64];
   snprintf(buffer, sizeof(buffer), "%s %u %s", WEEKDAYS[model.weekday % 7],
            model.day,
            MONTHS[(model.month >= 1 && model.month <= 12) ? model.month - 1
