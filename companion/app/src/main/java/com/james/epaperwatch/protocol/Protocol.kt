@@ -16,12 +16,14 @@ object Protocol {
     val PHONE_TO_WATCH_UUID: UUID = UUID.fromString("7BD10001-6B10-4A21-9D6A-3A56B35C1000")
     val WATCH_TO_PHONE_UUID: UUID = UUID.fromString("7BD10002-6B10-4A21-9D6A-3A56B35C1000")
     val OTA_DATA_UUID: UUID = UUID.fromString("7BD10003-6B10-4A21-9D6A-3A56B35C1000")
+    val LOG_DATA_UUID: UUID = UUID.fromString("7BD10004-6B10-4A21-9D6A-3A56B35C1000")
     val CCC_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
     /** `HELLO.flags` bits (watch -> phone). */
     const val FLAG_SECURE = 1
     const val FLAG_OTA = 2
     const val FLAG_STORAGE = 4
+    const val FLAG_LOGS = 8
 
     /** Alert tone names; the index is the wire value (`SETTINGS.tone`, `TONE_PREVIEW`). */
     val TONE_NAMES = listOf("None", "Chirp", "Double", "Rise", "Fall", "Triple")
@@ -71,6 +73,12 @@ object Protocol {
     const val OTA_SAFE_CHUNK = 96
     /** ATT write header (3) plus the chunk's 4-byte offset. */
     const val OTA_CHUNK_OVERHEAD = 7
+
+    // Log download: bytes per log data notification, its 1-byte counter included.
+    const val LOG_PACKET_MIN = 20
+    const val LOG_PACKET_MAX = 180
+    /** ATT notification header. */
+    const val LOG_PACKET_OVERHEAD = 3
 }
 
 /**
@@ -232,6 +240,9 @@ object Out {
     fun request(what: String) = OutMessage("REQUEST", listOf(what), "REQUEST:$what")
     fun stepsReset() = OutMessage("STEPS_RESET")
 
+    /** The phone's ringing alarm was dismissed or snoozed on the phone. */
+    fun alarmStop() = OutMessage("ALARM_STOP")
+
 
     /** [crc32] is the IEEE CRC-32 of the image, sent as unsigned decimal. */
     fun otaBegin(size: Int, crc32: Long, version: CharSequence?) =
@@ -241,6 +252,18 @@ object Out {
         )
     fun otaEnd() = OutMessage("OTA_END")
     fun otaAbort() = OutMessage("OTA_ABORT")
+
+    /** [log] is `POWER` or `CLIMATE`; records after [afterSeq] in notifications of [packet] bytes. */
+    fun logBegin(log: String, afterSeq: Long, packet: Int) =
+        OutMessage(
+            "LOG_BEGIN",
+            listOf(
+                log,
+                afterSeq.coerceIn(0L, 0xFFFFFFFFL).toString(),
+                packet.coerceIn(Protocol.LOG_PACKET_MIN, Protocol.LOG_PACKET_MAX).toString(),
+            ),
+        )
+    fun logAbort() = OutMessage("LOG_ABORT")
 }
 
 /** A watch -> phone message. Numeric accessors read missing/garbled fields as 0. */

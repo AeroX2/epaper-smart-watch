@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import com.james.epaperwatch.bridge.AlarmSync
 import com.james.epaperwatch.bridge.CalendarBridge
 import com.james.epaperwatch.bridge.SunBridge
 import com.james.epaperwatch.bridge.CallBridge
@@ -32,8 +33,13 @@ import com.james.epaperwatch.link.GattLink
 import com.james.epaperwatch.link.PowerPolicy
 import com.james.epaperwatch.link.ReliableChannel
 import com.james.epaperwatch.link.WakeAlarms
+import com.james.epaperwatch.logs.LogDownloader
+import com.james.epaperwatch.logs.LogKind
+import com.james.epaperwatch.logs.LogState
+import com.james.epaperwatch.logs.LogStore
 import com.james.epaperwatch.ota.FirmwareImage
 import com.james.epaperwatch.ota.OtaManager
+import com.james.epaperwatch.ota.OtaState
 import com.james.epaperwatch.protocol.InMessage
 import com.james.epaperwatch.protocol.Out
 import com.james.epaperwatch.protocol.OutMessage
@@ -44,13 +50,13 @@ import com.james.epaperwatch.ui.MainActivity
  * Foreground service (type connectedDevice) that owns the BLE link while a watch is associated.
  * It runs the v2 session (HELLO, then the session-start state burst), routes watch messages to
  * the feature bridges, pushes state changes from the bridges to the watch, and hosts the
- * firmware transfer ([OtaManager]).
+ * firmware transfer ([OtaManager]) and log downloads ([LogDownloader]).
  *
  * State messages (TIME, SETTINGS, PHONE, NEXT_ALARM, EVENT, BUTTONS, MUSIC) are tracked per
  * key: a value counts as delivered only when the watch ACKed it, and a value that was dropped
  * (NAK, retries exhausted, queue overflow) is rebuilt from its source and sent again.
  */
-class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
+class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownloader.Host {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
     private lateinit var link: GattLink
@@ -62,6 +68,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     private lateinit var media: MediaBridge
     private lateinit var ringer: FindPhoneRinger
     private lateinit var ota: OtaManager
+    private lateinit var logs: LogDownloader
 
     /** True once the watch ACKed HELLO; until then only HELLO may be sent. */
     override var sessionActive = false
@@ -85,6 +92,10 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     private var stateRetryMs = PowerPolicy.STATE_RETRY_MS
     /** A firmware transfer holds the connection at high priority. */
     private var otaHighPriority = false
+    /** A log download holds the connection at high priority. */
+    private var logHighPriority = false
+    /** The GATT cache was cleared once because the log characteristic was missing. */
+    private var serviceCacheRefreshed = false
 
     private val historyBuffer = ArrayList<Pair<String, Int>>()
     private var lastTimeSyncMs = 0L
@@ -95,6 +106,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     private var stopping = false
 
     private var otaWakeLock: PowerManager.WakeLock? = null
+    private var logWakeLock: PowerManager.WakeLock? = null
     private var workWakeLock: PowerManager.WakeLock? = null
 
     // ------------------------------------------------------------------ lifecycle
@@ -111,6 +123,8 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
             ?.apply { setReferenceCounted(false) }
         workWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:work")
             ?.apply { setReferenceCounted(false) }
+        logWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:logs")
+            ?.apply { setReferenceCounted(false) }
 
         alarms = WakeAlarms(
             this, listOf(ALARM_TICK, ALARM_CALENDAR, ALARM_RECONNECT), ::onWakeAlarm,
@@ -124,6 +138,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
             link.write(bytes, done)
         }
         ota = OtaManager(handler, this)
+        logs = LogDownloader(handler, LogStore(this), this)
         phone = PhoneStateBridge(this, ::onPhoneState).also { it.register() }
         sun = SunBridge(this, prefs)
         calendar = CalendarBridge(
@@ -143,6 +158,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
         )
         ringer.restoreVolumeIfLeftRaised()
         CameraRemote.sender = { message -> if (sessionActive) send(message) }
+        AlarmSync.sender = { message -> if (sessionActive) send(message) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -169,7 +185,9 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
         stopping = true
         instance = null
         CameraRemote.sender = null
+        AlarmSync.sender = null
         ota.shutdown()
+        logs.shutdown()
         handler.removeCallbacksAndMessages(null)
         sessionActive = false
         channel.stop()
@@ -180,6 +198,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
         calendar.stop()
         media.stop()
         releaseWakeLock(otaWakeLock)
+        releaseWakeLock(logWakeLock)
         releaseWakeLock(workWakeLock)
         WatchState.update(
             if (prefs.isPaired) WatchState.Link.WAITING else WatchState.Link.NOT_PAIRED,
@@ -193,6 +212,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     private fun shutdown() {
         stopping = true
         ota.shutdown()
+        logs.shutdown()
         ringer.stop()
         link.shutdown()
         alarms.shutdown()
@@ -281,7 +301,14 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
     fun sendMessage(message: OutMessage) = send(message)
 
     /** Start a firmware transfer; returns null if it started, else the reason it did not. */
-    fun startOta(image: FirmwareImage): String? = ota.start(image)
+    fun startOta(image: FirmwareImage): String? =
+        if (LogState.busy) "A log download is running" else ota.start(image)
+
+    /** Download the newest records of [kind]; returns null if it started, else why not. */
+    fun startLogDownload(kind: LogKind): String? = logs.start(kind)
+
+    /** Cancel a running log download, or dismiss a finished result. */
+    fun cancelLogDownload() = logs.cancel()
 
     /** Cancel a running transfer, or dismiss a finished result. */
     fun cancelOta() = ota.cancel()
@@ -320,6 +347,51 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
             if (hold) lock.acquire(OtaManager.WAKE_LOCK_LIMIT_MS) else releaseWakeLock(lock)
         } catch (e: RuntimeException) {
             Log.w(TAG, "Wake lock", e)
+        }
+    }
+
+    // ------------------------------------------------------------------ LogDownloader.Host
+
+    override val logsSupported: Boolean
+        get() = sessionActive && helloFlags and Protocol.FLAG_LOGS != 0 && link.hasLogCharacteristic
+
+    override fun sendLogControl(message: OutMessage, result: ReliableChannel.Result?) =
+        channel.send(message, result)
+
+    /** High connection priority while log data flows (as for a firmware transfer). */
+    override fun setLogPriority(high: Boolean) {
+        logHighPriority = high
+        link.requestPriority(
+            if (high || otaHighPriority) {
+                BluetoothGatt.CONNECTION_PRIORITY_HIGH
+            } else {
+                BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+            },
+        )
+    }
+
+    override fun holdLogWakeLock(hold: Boolean) {
+        val lock = logWakeLock ?: return
+        try {
+            if (hold) lock.acquire(LogDownloader.WAKE_LOCK_LIMIT_MS) else releaseWakeLock(lock)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Wake lock", e)
+        }
+    }
+
+    override fun onLogData(bytes: ByteArray) = logs.onData(bytes)
+
+    /**
+     * The watch offers log download but the phone's (cached) service list has no log data
+     * characteristic: the cache predates the watch's firmware update. Clear it and reconnect,
+     * at most once per service run so a watch without the characteristic cannot loop.
+     */
+    private fun refreshStaleServicesOnce() {
+        if (serviceCacheRefreshed || !sessionActive || OtaState.busy || LogState.busy) return
+        if (helloFlags and Protocol.FLAG_LOGS == 0 || link.hasLogCharacteristic) return
+        serviceCacheRefreshed = true
+        handler.post {
+            if (sessionActive) link.refreshServiceCache("the watch's log characteristic was missing")
         }
     }
 
@@ -386,9 +458,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
         helloFlags = 0
         channel.stop()
         ota.onLinkLost()
+        logs.onLinkLost()
         clearStateTracking()
         historyBuffer.clear()
         otaHighPriority = false
+        logHighPriority = false
         alarms.cancel(ALARM_TICK)
         alarms.cancel(ALARM_CALENDAR)
         releaseWorkLockIfIdle()
@@ -411,7 +485,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
      * the watch's idle radio current down. Messages still get through, only a little slower.
      */
     private fun onChannelIdle() {
-        if (sessionActive && !otaHighPriority && !ota.blocksTraffic) {
+        if (sessionActive && !otaHighPriority && !logHighPriority && !ota.blocksTraffic) {
             link.requestPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
         }
         releaseWorkLockIfIdle()
@@ -439,6 +513,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
                         if (secureSeenAt == 0L) secureSeenAt = SystemClock.elapsedRealtime()
                         link.ensureBonded()
                     }
+                    refreshStaleServicesOnce()
                     WatchState.notifyChanged()
                 }
             }
@@ -465,6 +540,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
             }
             "NOTIFY_DISMISS" -> NotificationRelay.dismissFromWatch(m.int(0))
             "MEDIA" -> media.handleAction(m.str(0))
+            "ALARM" -> WatchNotificationListener.alarmFromWatch(m.str(0))
             "CALL_REJECT" -> CallBridge.reject(this)
             "FIND_PHONE" -> if (m.int(0) == 1) ringer.start() else ringer.stop()
             "CAMERA" -> when (m.str(0)) {
@@ -480,6 +556,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
                 WatchState.notifyChanged()
             }
             "OTA_STATE" -> ota.onOtaState(m)
+            "LOG_STATE" -> logs.onLogState(m)
             else -> Log.w(TAG, "Unknown watch message: $m")
         }
     }
@@ -544,7 +621,12 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host {
                 val shown = pendingState[KEY_PHONE] ?: ackedState[KEY_PHONE]
                 if (PowerPolicy.phoneWorthSending(shown, message.body)) sendState(message)
             }
-            PhoneStateBridge.Kind.ALARM -> sendState(phone.alarmMessage())
+            PhoneStateBridge.Kind.ALARM -> {
+                sendState(phone.alarmMessage())
+                // The watch rings at this time by itself: when it is not connected, try to
+                // reach it now instead of after the reconnect backoff (session start sends it).
+                if (!sessionActive && prefs.isPaired) link.kick()
+            }
         }
     }
 

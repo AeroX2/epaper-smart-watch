@@ -105,17 +105,27 @@ uint32_t WatchAlarm::msUntilNextEvent(uint32_t now) {
   if (model_.time_valid && epoch > 0) {
     const uint32_t second_of_day = static_cast<uint32_t>(epoch % 86400);
     consider((86400UL - second_of_day) * 1000UL);
-    const bool alarm_day =
-        (model_.weekday >= 1 && model_.weekday <= 5)
-            ? model_.weekday_alarm_on
-            : model_.weekend_alarm_on;
-    const uint32_t alarm_second =
-        model_.alarm_hour * 3600UL + model_.alarm_minute * 60UL;
-    if (alarm_day && second_of_day < alarm_second) {
-      consider((alarm_second - second_of_day) * 1000UL);
+    if (model_.next_alarm_utc != 0 &&
+        model_.next_alarm_utc != rung_alarm_utc_) {
+      const int64_t now_utc =
+          static_cast<int64_t>(epoch) - rtc_.utcOffset();
+      const int64_t wait = static_cast<int64_t>(model_.next_alarm_utc) - now_utc;
+      // Only within a day: midnight above already bounds anything later
+      // (and seconds beyond 49 days would overflow the milliseconds).
+      if (wait <= 0) {
+        consider(0);
+      } else if (wait < 86400) {
+        consider(static_cast<uint32_t>(wait) * 1000UL);
+      }
     }
   }
   return best;
+}
+
+bool WatchAlarm::takeAlarmRung() {
+  const bool changed = alarm_rung_changed_;
+  alarm_rung_changed_ = false;
+  return changed;
 }
 
 void WatchAlarm::startHaptic(const HapticStep* pattern) {
@@ -179,6 +189,17 @@ void WatchAlarm::snooze(Print& out) {
   snooze_until_ = rtc_.epoch() + 5 * 60;
   stopOutput();
   out.println(F("Alarm snoozed for 5 minutes."));
+}
+
+bool WatchAlarm::stopFromPhone(Print& out) {
+  phone_stop_ms_ = millis() | 1U;
+  if (!model_.alarm_ringing || model_.timer_ringing) {
+    return false;
+  }
+  model_.alarm_ringing = false;
+  stopOutput();
+  out.println(F("Alarm stopped on the phone."));
+  return true;
 }
 
 bool WatchAlarm::needsFastService() const {
@@ -361,16 +382,23 @@ bool WatchAlarm::service(Print& out) {
     ui_changed |= start(F("snooze complete"), false, out);
   }
 
-  const uint32_t minute_key = static_cast<uint32_t>(current_epoch / 60);
-  const bool alarm_day =
-      (model_.weekday >= 1 && model_.weekday <= 5)
-          ? model_.weekday_alarm_on
-          : model_.weekend_alarm_on;
-  if (alarm_day && model_.hour == model_.alarm_hour &&
-      model_.minute == model_.alarm_minute &&
-      minute_key != last_alarm_minute_key_) {
-    last_alarm_minute_key_ = minute_key;
-    ui_changed |= start(F("scheduled alarm"), false, out);
+  // The phone's alarm, once per alarm time.
+  if (model_.time_valid && model_.next_alarm_utc != 0 &&
+      model_.next_alarm_utc != rung_alarm_utc_) {
+    const int64_t now_utc =
+        static_cast<int64_t>(current_epoch) - rtc_.utcOffset();
+    const int64_t late = now_utc - static_cast<int64_t>(model_.next_alarm_utc);
+    if (late >= 0) {
+      rung_alarm_utc_ = model_.next_alarm_utc;
+      alarm_rung_changed_ = true;
+      if (phone_stop_ms_ != 0 && now - phone_stop_ms_ < PHONE_STOP_HOLD_MS) {
+        out.println(F("Phone alarm already stopped on the phone."));
+      } else if (late <= static_cast<int64_t>(ALARM_LATE_LIMIT_S)) {
+        ui_changed |= start(F("phone alarm"), false, out);
+      } else {
+        out.println(F("Phone alarm time passed while the watch was off."));
+      }
+    }
   }
   serviceOutput();
   return ui_changed;

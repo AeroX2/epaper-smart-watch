@@ -34,7 +34,8 @@ WatchApplication::WatchApplication()
       diagnostics_(i2c_, accelerometer_, environment_, fuel_gauge_, display_,
                    buttons_, display_light_on_),
       activity_(accelerometer_, diagnostics_, rtc_, ble_, model_, config_),
-      alarm_(rtc_, ble_, ui_, model_) {}
+      alarm_(rtc_, ble_, ui_, model_),
+      log_transfer_(ble_, power_log_.ring(), climate_log_.ring()) {}
 
 void WatchApplication::configureGpio() {
   // Safe nPM1100 defaults: automatic buck mode and lower USB current limit.
@@ -120,7 +121,7 @@ void WatchApplication::printHelp() {
   Serial.println(F("  0  deep sleep OFF   1  deep sleep while Bluetooth is off (default)"));
   Serial.println(F("  2  deep sleep also with the radio on (experimental)"));
   Serial.println(F("  @  set local RTC time: @YYYY-MM-DDTHH:MM:SS then Enter"));
-  Serial.println(F("  !  set alarm: !HH:MM then Enter"));
+  Serial.println(F("  !  test alarm: !HH:MM then Enter"));
   Serial.println(F("  h  show this help"));
   Serial.println();
   Serial.println(F("Actuators only run on explicit v/b commands."));
@@ -196,8 +197,8 @@ uint8_t WatchApplication::sleepBusy() {
   if (!ota_.idle()) {
     busy |= SLEEP_BUSY_OTA;
   }
-  if (history_sending_ || ble_.sendPending() || ble_.transportBusy() ||
-      ble_.rxPending()) {
+  if (history_sending_ || log_transfer_.active() || ble_.sendPending() ||
+      ble_.transportBusy() || ble_.rxPending()) {
     busy |= SLEEP_BUSY_LINK;
   }
   if (serial_capture_ || Serial.available() > 0) {
@@ -211,6 +212,10 @@ uint8_t WatchApplication::sleepBusy() {
 // only has to cover what the loop does on its own clock. WatchPower caps the
 // result (10 s in Stop for the watchdog, 1 s in Sleep mode).
 uint32_t WatchApplication::sleepBudgetMs() {
+  // A log download sends whenever the controller has room.
+  if (log_transfer_.active()) {
+    return 1;
+  }
   // Debounce, holds, actuator timing and bursts to the phone are polled.
   if (buttons_.needsService() || alarm_.needsFastService() ||
       history_sending_ || ble_.sendPending()) {
@@ -644,6 +649,9 @@ uint8_t WatchApplication::helloFlags() const {
   if (config_.available()) {
     flags |= HELLO_FLAG_STORAGE;
   }
+  if (power_log_.available() || climate_log_.available()) {
+    flags |= HELLO_FLAG_LOGS;
+  }
   return flags;
 }
 
@@ -667,6 +675,21 @@ void WatchApplication::loadStoredSettings() {
     Serial.println(F("Button layout restored from flash."));
   }
   syncButtonCorners();
+  StoredPhoneAlarm alarm{};
+  if (config_.loadPhoneAlarm(alarm)) {
+    model_.next_alarm_utc = alarm.next_utc;
+    alarm_.setRungAlarm(alarm.rung_utc);
+    Serial.println(F("Phone alarm restored from flash."));
+  }
+}
+
+void WatchApplication::persistPhoneAlarm() {
+  StoredPhoneAlarm alarm{};
+  alarm.next_utc = model_.next_alarm_utc;
+  alarm.rung_utc = alarm_.rungAlarm();
+  if (!config_.savePhoneAlarm(alarm) && flash_.present()) {
+    Serial.println(F("[WARN] Phone alarm could not be saved to flash."));
+  }
 }
 
 // The UI places its +1 / -1 hints by the Next and Previous buttons.
@@ -1022,6 +1045,7 @@ void WatchApplication::servicePhoneLink() {
     Serial.println(F("Phone disconnected."));
     phone_session_ = false;
     history_sending_ = false;
+    log_transfer_.onDisconnect();
     model_.find_phone_active = false;
     model_.phone_status_valid = false;
     model_.phone_dnd = false;
@@ -1153,9 +1177,27 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       copyPhoneText(model_.music_artist, update.text_b);
       updateMusicPosition();
       return screen == WatchScreen::Music;
-    case PhoneUpdateType::NextAlarm:
+    case PhoneUpdateType::NextAlarm: {
+      if (model_.next_alarm_utc == update.utc) {
+        return false;
+      }
       model_.next_alarm_utc = update.utc;
-      return screen == WatchScreen::Alarms && ui_.isInside();
+      persistPhoneAlarm();
+      // Snoozed here and the phone's next alarm is now soon: that is the
+      // phone's own snooze, so the watch rings with it instead.
+      rtc_.updateModel(model_);
+      const int64_t wait = static_cast<int64_t>(update.utc) -
+                           (static_cast<int64_t>(model_.local_epoch) -
+                            rtc_.utcOffset());
+      if (alarm_.snoozed() && model_.time_valid && wait > 0 &&
+          wait <= 60 * 60) {
+        alarm_.cancelSnooze();
+        Serial.println(F("Snooze taken over by the phone's alarm."));
+      }
+      return screen == WatchScreen::Alarms;
+    }
+    case PhoneUpdateType::AlarmStop:
+      return alarm_.stopFromPhone(Serial);
     case PhoneUpdateType::Event:
       model_.event_utc = update.utc;
       copyPhoneText(model_.event_title, update.text_a);
@@ -1213,7 +1255,15 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
     case PhoneUpdateType::TonePreview:
       alarm_.notifyAlert(false, static_cast<uint8_t>(n[0]));
       return false;
+    case PhoneUpdateType::LogBegin:
+      log_transfer_.begin(static_cast<uint8_t>(n[0]), update.utc,
+                          static_cast<uint16_t>(n[1]), !ota_.idle(), Serial);
+      return false;
+    case PhoneUpdateType::LogAbort:
+      log_transfer_.abort(Serial);
+      return false;
     case PhoneUpdateType::OtaBegin:
+      log_transfer_.abort(Serial);  // the update owns the link now
       return ota_.handleBegin(static_cast<uint32_t>(n[0]), update.utc,
                               update.text_a,
                               model_.alarm_ringing || model_.call_active,
@@ -1434,14 +1484,22 @@ void WatchApplication::parseCapturedCommand() {
   } else if (serial_line_[0] == '!') {
     unsigned int hour = 0;
     unsigned int minute = 0;
+    rtc_.updateModel(model_);
     if (sscanf(serial_line_ + 1, "%u:%u", &hour, &minute) == 2 && hour < 24 &&
-        minute < 60) {
-      model_.alarm_hour = static_cast<uint8_t>(hour);
-      model_.alarm_minute = static_cast<uint8_t>(minute);
-      model_.weekday_alarm_on = true;
-      Serial.println(F("[PASS] Weekday alarm updated"));
+        minute < 60 && model_.time_valid) {
+      // A test alarm: stands in for the phone's next alarm until the phone
+      // sends its own. The next HH:MM, today or tomorrow, in local time.
+      const uint32_t now = model_.local_epoch;
+      uint32_t local = now - now % 86400UL + hour * 3600UL + minute * 60UL;
+      if (local <= now) {
+        local += 86400UL;
+      }
+      model_.next_alarm_utc =
+          static_cast<uint32_t>(static_cast<int64_t>(local) - rtc_.utcOffset());
+      persistPhoneAlarm();
+      Serial.println(F("[PASS] Test alarm set (the phone's next alarm replaces it)"));
     } else {
-      Serial.println(F("[FAIL] Use !HH:MM"));
+      Serial.println(F("[FAIL] Use !HH:MM (needs the clock set)"));
     }
   }
 }
@@ -1624,10 +1682,16 @@ void WatchApplication::handleButton(size_t index, uint32_t at_ms) {
   // stops, select snoozes, the others do nothing (no stopping it by
   // accident). Timer: any button stops it.
   if (model_.alarm_ringing) {
+    // The phone's alarm: the same press stops or snoozes it on the phone.
+    const bool phone_alarm = !model_.timer_ringing;
     if (model_.timer_ringing || index == 0) {
       alarm_.dismiss(Serial);
+      if (phone_alarm) {
+        ble_.send("ALARM|DISMISS");
+      }
     } else if (index == 3) {
       alarm_.snooze(Serial);
+      ble_.send("ALARM|SNOOZE");
     } else {
       return;
     }
@@ -1830,6 +1894,7 @@ void WatchApplication::loop() {
   serviceFindPhone();
   serviceScreenTimeout();
   servicePhoneLink();
+  log_transfer_.service(Serial);
   serviceBleTransport();
   if (ble_.takeBondChange()) {
     // A phone has just paired: keep its key (flash work stays out of the
@@ -1848,6 +1913,9 @@ void WatchApplication::loop() {
   }
   if (alarm_.service(Serial) && display_controller_.active()) {
     renderUi();
+  }
+  if (alarm_.takeAlarmRung()) {
+    persistPhoneAlarm();  // a reset must not ring it again
   }
   if (rtc_.serviceTransition()) {
     Serial.println(F("UTC offset change (daylight saving) applied."));

@@ -92,6 +92,11 @@
             android:exported="false"
             android:label="Firmware update" />
 
+        <activity
+            android:name=".ui.LogDownloadActivity"
+            android:exported="false"
+            android:label="Watch logs" />
+
         <!-- Health Connect permission rationale (privacy policy). Android 9-13: the Health
              Connect app starts it with ACTION_SHOW_PERMISSIONS_RATIONALE. -->
         <activity

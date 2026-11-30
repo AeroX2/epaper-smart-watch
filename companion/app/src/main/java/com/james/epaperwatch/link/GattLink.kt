@@ -58,6 +58,8 @@ class GattLink(
         fun onReady()
         fun onDisconnected()
         fun onMessage(bytes: ByteArray)
+        /** One notification on the log data characteristic, unparsed. */
+        fun onLogData(bytes: ByteArray) {}
     }
 
     enum class Status { IDLE, BLUETOOTH_OFF, NO_PERMISSION, WAITING, SETTING_UP, READY, PAIRING_FAILED }
@@ -81,11 +83,15 @@ class GattLink(
     /** True if the connected watch exposes the OTA data characteristic. */
     val hasOtaCharacteristic: Boolean get() = ota != null
 
+    /** True if the watch has the log data characteristic and its notifications are on. */
+    val hasLogCharacteristic: Boolean get() = logData != null
+
     private var address: String? = null
     private var gatt: BluetoothGatt? = null
     private var rx: BluetoothGattCharacteristic? = null
     private var tx: BluetoothGattCharacteristic? = null
     private var ota: BluetoothGattCharacteristic? = null
+    private var logData: BluetoothGattCharacteristic? = null
     private var generation = 0
 
     /** Backoff state: the delay the next reconnect starts from (doubled after each use). */
@@ -221,6 +227,26 @@ class GattLink(
     fun restart(reason: String) {
         if (address == null) return
         dropConnection(reason)
+    }
+
+    /**
+     * Android keeps the GATT database of a bonded watch across connections, so after a
+     * firmware update that added a characteristic, discovery can still return the old list.
+     * Clears this device's cache (the hidden `BluetoothGatt.refresh()`) and reconnects so the
+     * watch is read again. Returns false if the cache could not be cleared.
+     */
+    fun refreshServiceCache(reason: String): Boolean {
+        val g = gatt ?: return false
+        val cleared = try {
+            g.javaClass.getMethod("refresh").invoke(g) as? Boolean ?: false
+        } catch (e: Exception) {
+            Log.w(TAG, "GATT cache refresh not available", e)
+            false
+        }
+        if (!cleared) return false
+        Log.i(TAG, "GATT cache cleared: $reason")
+        restart(reason)
+        return true
     }
 
     /**
@@ -455,6 +481,7 @@ class GattLink(
         rx = null
         tx = null
         ota = null
+        logData = null
         mtu = DEFAULT_MTU
         reassembler.reset()
         if (wasReady) {
@@ -483,6 +510,7 @@ class GattLink(
             rx = service?.getCharacteristic(Protocol.PHONE_TO_WATCH_UUID)
             tx = service?.getCharacteristic(Protocol.WATCH_TO_PHONE_UUID)
             ota = service?.getCharacteristic(Protocol.OTA_DATA_UUID)
+            logData = service?.getCharacteristic(Protocol.LOG_DATA_UUID)
             val notifyChar = tx
             if (rx == null || notifyChar == null) {
                 Log.w(TAG, "Watch service not found (discovery ok=$ok)")
@@ -496,7 +524,31 @@ class GattLink(
 
     private fun enableNotifications(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
         setStatus(Status.SETTING_UP, "Enabling notifications")
-        enqueue(Op(Kind.DESCRIPTOR, SETUP_TIMEOUT_MS, { gatt ->
+        enqueue(cccWrite(characteristic) { ok ->
+            if (!ok) {
+                setStatus(Status.SETTING_UP, "Could not enable notifications")
+                dropConnection("notifications could not be enabled")
+                return@cccWrite
+            }
+            val logChar = logData
+            if (logChar == null) {
+                becomeReady()
+                return@cccWrite
+            }
+            // Optional: without it only log download is missing.
+            setStatus(Status.SETTING_UP, "Enabling log notifications")
+            enqueue(cccWrite(logChar) { logOk ->
+                if (!logOk) {
+                    Log.w(TAG, "Log data notifications could not be enabled")
+                    logData = null
+                }
+                becomeReady()
+            })
+        })
+    }
+
+    private fun cccWrite(characteristic: BluetoothGattCharacteristic, done: (Boolean) -> Unit) =
+        Op(Kind.DESCRIPTOR, SETUP_TIMEOUT_MS, { gatt ->
             val descriptor = characteristic.getDescriptor(Protocol.CCC_UUID) ?: return@Op false
             if (!gatt.setCharacteristicNotification(characteristic, true)) return@Op false
             if (Build.VERSION.SDK_INT >= 33) {
@@ -510,16 +562,12 @@ class GattLink(
                 @Suppress("DEPRECATION")
                 gatt.writeDescriptor(descriptor)
             }
-        }) { ok ->
-            if (!ok) {
-                setStatus(Status.SETTING_UP, "Could not enable notifications")
-                dropConnection("notifications could not be enabled")
-                return@Op
-            }
-            reassembler.reset()
-            setStatus(Status.READY, "Connected")
-            listener.onReady()
-        })
+        }, done)
+
+    private fun becomeReady() {
+        reassembler.reset()
+        setStatus(Status.READY, "Connected")
+        listener.onReady()
     }
 
     /**
@@ -806,18 +854,24 @@ class GattLink(
             c: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            if (c.uuid != Protocol.WATCH_TO_PHONE_UUID) return
-            val copy = value.copyOf()
-            post { deliver(copy) }
+            route(c, value.copyOf())
         }
 
         @Deprecated("Android 12 and earlier")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             // Android 13+ calls both overloads; only the legacy path is handled here.
-            if (Build.VERSION.SDK_INT >= 33 || c.uuid != Protocol.WATCH_TO_PHONE_UUID) return
+            if (Build.VERSION.SDK_INT >= 33) return
             @Suppress("DEPRECATION")
             val copy = c.value?.copyOf() ?: return
-            post { deliver(copy) }
+            route(c, copy)
+        }
+
+        /** Both characteristics are posted to the same handler, so their order is kept. */
+        private fun route(c: BluetoothGattCharacteristic, copy: ByteArray) {
+            when (c.uuid) {
+                Protocol.WATCH_TO_PHONE_UUID -> post { deliver(copy) }
+                Protocol.LOG_DATA_UUID -> post { listener.onLogData(copy) }
+            }
         }
 
         private fun deliver(notification: ByteArray) {

@@ -19,7 +19,8 @@ class WatchFlash;
 //   0x004000 / 0x005000  3  step history
 //   0x006000 / 0x007000  4  power policy
 //   0x008000 / 0x009000  5  button layout
-//   0x00A000 - 0x00FFFF  unused
+//   0x00A000 / 0x00B000  6  phone alarm
+//   0x00C000 - 0x00FFFF  unused
 //
 // Record, little-endian, at the start of its sector:
 //   0  u32 magic      0x47464357 ("WCFG")
@@ -44,6 +45,8 @@ class WatchFlash;
 //                  3 Select, each once. Earlier records listed corners under
 //                  wrong names (format 2, and the 4-byte first format); they
 //                  are converted on load.
+//   alarm (8):     u32 next_utc (the phone's next alarm, 0 = none),
+//                  u32 rung_utc (the last next_utc the watch rang for)
 //
 // When the flash is absent, or after a write fails, every save returns false
 // and the callers simply keep running from RAM.
@@ -53,6 +56,13 @@ struct StoredSettings {
   bool quiet = false;
   uint8_t tone = 0;
   bool secure_link = false;
+};
+
+// The phone's next alarm (NEXT_ALARM), kept so the watch still rings after
+// a reset while the phone is away.
+struct StoredPhoneAlarm {
+  uint32_t next_utc = 0;
+  uint32_t rung_utc = 0;
 };
 
 struct StoredBond {
@@ -102,10 +112,15 @@ class WatchConfigStore {
   bool loadButtons(uint8_t roles[4]);
   bool saveButtons(const uint8_t roles[4]);
 
+  // The phone's next alarm. No record = none.
+  bool loadPhoneAlarm(StoredPhoneAlarm& alarm);
+  // Writes only when the values differ from the stored copy.
+  bool savePhoneAlarm(const StoredPhoneAlarm& alarm);
+
   void printStatus(Print& out);
 
  private:
-  static constexpr uint8_t KIND_COUNT = 5;
+  static constexpr uint8_t KIND_COUNT = 6;
   static constexpr size_t MAX_PAYLOAD = 60;
   static constexpr size_t HEADER_SIZE = 12;
   static constexpr size_t MAX_RECORD = HEADER_SIZE + MAX_PAYLOAD + 4;

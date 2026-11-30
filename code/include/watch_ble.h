@@ -38,17 +38,22 @@ enum class PhoneUpdateType : uint8_t {
   RequestStatus,
   RequestHistory,
   StepsReset,
+  AlarmStop,       // the phone's ringing alarm was dismissed or snoozed there
   Camera,          // number[0]=CameraState, number[1]=countdown seconds or
                    // photos saved; text_a=error detail
   OtaBegin,        // number[0]=size, utc=crc32, text_a=version
   OtaEnd,
   OtaAbort,
+  LogBegin,        // number[0]=log (0 power, 1 climate), utc=after_seq,
+                   // number[1]=bytes per log data notification
+  LogAbort,
 };
 
 // HELLO reply flags (PROTOCOL.md).
 constexpr uint8_t HELLO_FLAG_SECURE = 1;
 constexpr uint8_t HELLO_FLAG_OTA = 2;
 constexpr uint8_t HELLO_FLAG_STORAGE = 4;
+constexpr uint8_t HELLO_FLAG_LOGS = 8;
 
 struct PhoneUpdate {
   PhoneUpdateType type = PhoneUpdateType::None;
@@ -68,6 +73,9 @@ class WatchBle {
   static constexpr size_t NOTIFICATION_MAX = 20;
   // offset (4) + up to 240 data bytes per OTA data write.
   static constexpr size_t OTA_WRITE_MAX = 244;
+  // Log data notifications (PROTOCOL.md "Log download"), header included.
+  static constexpr size_t LOG_PACKET_MIN = 20;
+  static constexpr size_t LOG_PACKET_MAX = 240;
 
   using OtaDataHandler = void (*)(const uint8_t* data, size_t length);
 
@@ -109,6 +117,15 @@ class WatchBle {
   bool outboundPending() const;
   // A queued message could go out right now (connected and subscribed).
   bool sendPending() const;
+  // No message queued or half sent.
+  bool outboundIdle() const;
+
+  // Log download: the phone has enabled notifications on the log data
+  // characteristic, and one notification sent there. sendLogPacket()
+  // returns the bytes that went out (fewer when the ATT MTU is too small for
+  // the packet), or 0 when nothing could be sent. Main loop only.
+  bool logSubscribed() const;
+  size_t sendLogPacket(const uint8_t* data, size_t length);
 
   // Power policy helpers. rxPending(): the controller has delivered events
   // that poll() has not drained yet. transportBusy(): an outgoing ACL packet

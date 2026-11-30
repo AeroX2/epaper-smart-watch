@@ -20,7 +20,6 @@ enum class WatchScreen : uint8_t {
 enum class WatchUiAction : uint8_t {
   None,
   TimerChanged,
-  AlarmChanged,
   NotificationDismissed,
   MediaPrevious,
   MediaPlayPause,
@@ -97,10 +96,6 @@ struct WatchUiModel {
   bool led_ring_on = false;
   bool timer_running = false;
   uint32_t timer_remaining_seconds = 300;
-  bool weekday_alarm_on = true;
-  bool weekend_alarm_on = false;
-  uint8_t alarm_hour = 7;
-  uint8_t alarm_minute = 30;
   bool alarm_ringing = false;
   bool timer_ringing = false;  // the ringing is the timer, not the alarm
   bool quiet_mode = false;
@@ -136,7 +131,8 @@ struct WatchUiModel {
   char music_title[25]{};
   char music_artist[25]{};
 
-  // Phone-provided UTC epochs, 0 = none.
+  // Phone-provided UTC epochs, 0 = none. The watch rings at next_alarm_utc
+  // (the phone's next alarm clock); it has no alarms of its own.
   uint32_t next_alarm_utc = 0;
   uint32_t event_utc = 0;
   // Today's sunrise and sunset from the phone, minutes after local midnight
@@ -316,6 +312,5 @@ class WatchUi {
   uint8_t selected_setting_ = 0;
   uint8_t settings_top_ = 0;   // first visible row of the scrolling list
   bool forget_armed_ = false;  // FORGET PHONE pressed once, awaiting confirm
-  uint8_t selected_alarm_ = 0;
   uint8_t notification_index_ = 0;
 };

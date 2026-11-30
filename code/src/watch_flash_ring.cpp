@@ -118,35 +118,91 @@ bool WatchFlashRing::append(uint8_t* record) {
   return ok;
 }
 
+uint32_t WatchFlashRing::oldestSector() const {
+  // The sector the next record goes into holds the newest records
+  // (mid-sector) or the oldest ones (at a sector boundary, before it is
+  // erased).
+  const uint32_t next_sector = next_slot_ / per_sector_;
+  return next_slot_ % per_sector_ == 0 ? next_sector
+                                       : (next_sector + 1) % sectors_;
+}
+
+void WatchFlashRing::advance(Cursor& cursor) const {
+  cursor.index = 0;
+  cursor.sector = (cursor.sector + 1) % sectors_;
+  --cursor.sectors_left;
+  WatchWatchdog::feed();
+}
+
+void WatchFlashRing::seek(Cursor& cursor, uint32_t after_seq) {
+  cursor = Cursor{};
+  cursor.last_seq = after_seq;
+  if (flash_ == nullptr) {
+    return;
+  }
+  cursor.sector = oldestSector();
+  cursor.sectors_left = sectors_;
+  flash_->acquire();
+  // Going round once, oldest first. An empty sector is skipped, and so is a
+  // sector whose successor starts at or below after_seq + 1: everything in
+  // it is older. The last sector of the lap is always read.
+  while (cursor.sectors_left > 1) {
+    const uint32_t seq = firstSeq(cursor.sector);
+    bool skip = seq == ERASED;
+    if (!skip) {
+      const uint32_t following = firstSeq((cursor.sector + 1) % sectors_);
+      skip = following != ERASED && following > seq &&
+             following - 1U <= after_seq;
+    }
+    if (!skip) {
+      break;
+    }
+    advance(cursor);
+  }
+  flash_->release();
+}
+
+bool WatchFlashRing::next(Cursor& cursor, uint8_t* record) {
+  if (flash_ == nullptr) {
+    return false;
+  }
+  flash_->acquire();
+  bool found = false;
+  while (!found && cursor.sectors_left > 0) {
+    if (cursor.index >= per_sector_) {
+      advance(cursor);
+      continue;
+    }
+    const uint32_t slot = cursor.sector * per_sector_ + cursor.index;
+    if (!flash_->read(slotAddress(slot), record, record_size_) ||
+        readLe32(record) == ERASED) {
+      advance(cursor);  // the rest of this sector is empty
+      continue;
+    }
+    ++cursor.index;
+    const uint32_t seq = readLe32(record);
+    if (valid(record) && seq > cursor.last_seq) {
+      cursor.last_seq = seq;
+      found = true;
+    }
+  }
+  flash_->release();
+  return found;
+}
+
 uint32_t WatchFlashRing::forEach(
     void (*visit)(const uint8_t* record, void* context), void* context) {
   if (flash_ == nullptr) {
     return 0;
   }
-  flash_->acquire();
+  Cursor cursor;
+  seek(cursor, 0);
   uint32_t count = 0;
   uint8_t record[MAX_RECORD_SIZE];
-  // Oldest first, going round once. The sector the next record goes into
-  // holds the newest records (mid-sector) or the oldest ones (at a sector
-  // boundary, before it is erased).
-  const uint32_t next_sector = next_slot_ / per_sector_;
-  const uint32_t first_sector = next_slot_ % per_sector_ == 0
-                                    ? next_sector
-                                    : (next_sector + 1) % sectors_;
-  for (uint32_t s = 0; s < sectors_; ++s) {
-    const uint32_t sector = (first_sector + s) % sectors_;
-    WatchWatchdog::feed();
-    for (uint32_t i = 0; i < per_sector_; ++i) {
-      const uint32_t slot = sector * per_sector_ + i;
-      if (!flash_->read(slotAddress(slot), record, record_size_) ||
-          readLe32(record) == ERASED) {
-        break;  // the rest of this sector is empty
-      }
-      if (valid(record)) {
-        visit(record, context);
-        ++count;
-      }
-    }
+  flash_->acquire();
+  while (next(cursor, record)) {
+    visit(record, context);
+    ++count;
   }
   flash_->release();
   return count;

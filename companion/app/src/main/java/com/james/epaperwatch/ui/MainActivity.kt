@@ -558,6 +558,9 @@ class MainActivity : Activity() {
             addView(ui.button("Update watch firmware", primary = false) {
                 startActivity(Intent(this@MainActivity, FirmwareUpdateActivity::class.java))
             })
+            addView(ui.button("Download watch logs", primary = false) {
+                startActivity(Intent(this@MainActivity, LogDownloadActivity::class.java))
+            })
         }
         root.addView(watchActions)
 

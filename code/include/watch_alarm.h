@@ -17,12 +17,27 @@ class WatchAlarm {
 
   void dismiss(Print& out);
   void snooze(Print& out);
+  // The phone's alarm ended on the phone (ALARM_STOP): stop ringing, and do
+  // not start for the phone alarm for a minute (the phone may have rung a
+  // little before the watch). A pending snooze stays.
+  bool stopFromPhone(Print& out);
+  // The phone took over a snooze (its next alarm is the snoozed one): the
+  // watch's own five-minute snooze is not needed.
+  bool snoozed() const { return snooze_until_ != 0; }
+  void cancelSnooze() { snooze_until_ = 0; }
   bool needsFastService() const;
   // Milliseconds until the next thing service() has to act on: timer expiry,
-  // snooze end, today's scheduled alarm, or local
-  // midnight (when "today" and its alarm are re-evaluated). UINT32_MAX if
-  // nothing is scheduled.
+  // snooze end, the phone's alarm, or local midnight. UINT32_MAX if nothing
+  // is scheduled.
   uint32_t msUntilNextEvent(uint32_t now);
+
+  // The phone's alarm (model.next_alarm_utc) rings once. rungAlarm() is the
+  // next_alarm_utc it last rang for (or skipped because the watch reached it
+  // too late), stored so a reset does not ring it again; takeAlarmRung() is
+  // true once after it changed.
+  void setRungAlarm(uint32_t utc) { rung_alarm_utc_ = utc; }
+  uint32_t rungAlarm() const { return rung_alarm_utc_; }
+  bool takeAlarmRung();
 
   // Actuator "off" states that draw nothing: the motor gate as a plain GPIO
   // low with its PWM timer released, and the piezo gate low with the tone
@@ -77,7 +92,13 @@ class WatchAlarm {
   uint32_t timer_drawn_step_ = 0;
   uint32_t alarm_feedback_at_ = 0;
   uint32_t actuator_off_at_ = 0;
-  uint32_t last_alarm_minute_key_ = 0;
+  // Phone alarm: the watch rings only if it gets there at most this late
+  // (it was off, or the time is stale), and once per alarm time.
+  static constexpr uint32_t ALARM_LATE_LIMIT_S = 10UL * 60UL;
+  uint32_t rung_alarm_utc_ = 0;
+  bool alarm_rung_changed_ = false;
+  static constexpr uint32_t PHONE_STOP_HOLD_MS = 60000;
+  uint32_t phone_stop_ms_ = 0;  // last ALARM_STOP, 0 = none
   uint32_t next_clock_service_at_ = 0;
   time_t snooze_until_ = 0;
   bool call_alert_ = false;

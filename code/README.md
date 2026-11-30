@@ -35,7 +35,7 @@ current limit.
 | Display frontlight control | PC3 |
 
 The external 32-Mbit XT25F32F flash (U4) on the QSPI pins holds the settings, the bond key, the
-step history and staged Bluetooth firmware updates; see "External flash storage" below and
+alarms, the step history, the power and climate logs and staged Bluetooth firmware updates; see "External flash storage" below and
 [`EXTERNAL_FLASH.md`](EXTERNAL_FLASH.md). The QUADSPI peripheral itself stays off: the firmware
 bit-bangs single-line SPI on those pins. USB DFU still writes straight into the STM32 application
 slot and remains the recovery path.
@@ -124,7 +124,7 @@ real deadline (`WatchApplication::sleepBudgetMs()`), and `WatchPower` picks one 
 see continuous time. The deadline is the earliest of: 10 ms while a button is being debounced/held,
 an actuator pulse or tone is running, step history is being sent or a message to the phone is
 pending; 250 ms while a firmware update is in progress; the next minute boundary (only while the
-clock face is displayed); timer expiry, snooze end, today's alarm, local
+clock face is displayed); timer expiry, snooze end, the phone's alarm, local
 midnight; the 10-minute `STATUS` (only with a phone session); the 10-minute background step read
 and the hourly step save; the end of the fast-advertising window; the front-light auto-off.
 
@@ -356,8 +356,19 @@ backup power remains present. If LSE startup fails, firmware falls back to LSI s
 USB remain usable, but BLE startup is blocked. An unset RTC is seeded from firmware build time.
 Use `j` to inspect it or enter `@YYYY-MM-DDTHH:MM:SS` followed by Enter to set it manually.
 
-The timer is adjusted in one-minute steps on its screen. Scheduled weekday/weekend alarms,
-five-minute snooze, quiet mode, vibration, and alarm overrides for the buttons are active.
+The timer is adjusted in one-minute steps on its screen. The watch has no alarms of its own: it
+rings at the phone's next alarm clock (`NEXT_ALARM`, from whichever app the phone uses for its
+alarms), once per alarm time, and not when it reaches that time more than 10 minutes late (it was
+off). The time, and which one last rang, are kept in the config store, so it still rings while the
+phone is away or after a reset, and a reset does not ring it twice. The Alarms screen shows that
+time (or NO ALARM) and has nothing to change; set, change or turn off alarms on the phone.
+Stop and snooze stay in step with the phone: stopping or snoozing on the watch sends
+`ALARM|DISMISS` / `ALARM|SNOOZE` and the companion presses that button on the phone's ringing
+alarm; dismissing or snoozing on the phone sends `ALARM_STOP` and the watch goes quiet. A snooze
+on the phone comes back as its next alarm, so the watch rings again with it; the watch's own
+five-minute snooze is only a fallback for when the phone does not answer. Changing an alarm on
+the phone reaches the watch as a new `NEXT_ALARM`. Quiet mode, vibration, and alarm overrides for
+the buttons are active.
 The step counter uses the BMA400's hardware step engine, read on a slow cadence (no interrupt per
 step) rather than periodic raw acceleration sampling. Resetting steps records a new sensor-counter baseline without resetting the
 accelerometer itself.
@@ -481,7 +492,7 @@ in `include/watch_version.h`.
   A repeat of the last accepted seq is re-ACKed but not applied twice; `HELLO` resets that memory
   and is answered with `ACK`, `HELLO|2|<fw>|<flags>`, then `STATUS`. Flags: `1` secure link on,
   `2` Bluetooth firmware update supported (`watch` build with usable flash), `4` external flash
-  storage working.
+  storage working, `8` power/climate log download supported.
 - Watch-to-phone messages go through a sixteen-entry queue that is sent in order while the phone
   is subscribed and cleared on disconnect. ACK/NAK replies displace the oldest queued message
   if the queue is ever full. Fragmentation happens where the queue is drained
@@ -504,7 +515,7 @@ What the watch does with the link:
 | Notifications | Up to five, newest first; `NOTIFY` replaces an existing id. Inside Messages, previous/next page through them and select dismisses the shown one (`NOTIFY_DISMISS\|id`). With `alert` = 1 the watch gives one short vibration pulse (if Vibration is on) and plays the selected alert tone (unless Quiet is on or the tone is NONE); an alarm, find-my-watch or call alert keeps the actuators. No e-paper refresh is started. `TONE_PREVIEW\|n` plays tone n once. |
 | Calls | `CALL\|RING` overlays a call screen and rings (vibration if enabled, plus buzzer) unless quiet mode is on. Select rejects (`CALL_REJECT`), back hides the screen, other buttons silence it. `CALL\|END` restores the previous screen. |
 | Music | State none/playing/paused; the position advances locally while playing. Inside Music, previous/next/select send `MEDIA\|PREV`, `MEDIA\|NEXT`, `MEDIA\|PLAY_PAUSE`. |
-| Upcoming | The clock face shows the next calendar event (or else the phone's next alarm) within 24 h on one line under the time. The Alarms card also shows the phone alarm. |
+| Upcoming | The clock face shows the next calendar event (or else the phone's next alarm) within 24 h on one line under the time. The Alarms card shows the phone alarm, which is also the watch's only alarm (it rings then). |
 | Phone / link | The clock shows a Bluetooth icon while connected. Settings shows radio state, phone battery, charging, and Do Not Disturb. |
 | Camera | Opening the Camera app sends `CAMERA\|OPEN` and the phone shows its camera screen. Select sends `CAMERA\|SHUTTER\|delay`, the top buttons pick the self-timer (off / 3 s / 10 s), back sends `CAMERA\|CLOSE`. The screen shows the phone's `CAMERA` state: opening, ready, the countdown, photos saved or the error. |
 | Find | Opening the Find Phone app sends `FIND_PHONE\|1`; inside it select sends `\|0` or `\|1` again, and back stops the ringing as it leaves. The watch shows it as ringing for at most 2 min, as long as the phone rings. `FIND_WATCH` vibrates and buzzes for 10 s or until any button. |
@@ -527,6 +538,19 @@ running) makes the watch refuse everything on an unencrypted link:
   unacknowledged `HELLO|2|<fw>|<flags>` (flag `1` set) at most once a second, applies nothing,
   accepts no OTA data and sends nothing else. The phone gets no ATT "insufficient encryption"
   error and has to start bonding itself when it sees flag `1`.
+
+### Log download over Bluetooth
+
+Offered (`HELLO` flag `8`) when the external flash works. `WatchLogTransfer`
+(`watch_log_transfer.cpp`) answers `LOG_BEGIN|POWER or CLIMATE|after_seq|packet` with
+`LOG_STATE|START|…`, then streams the stored records, oldest first, as notifications on the log
+data characteristic (`7BD10004-…`): a 1-byte packet counter, then raw record bytes, `packet`
+bytes per notification. It reads the ring through a `WatchFlashRing::Cursor` (`seek()` skips
+whole sectors that only hold older records) and sends at most 8 packets or 30 ms per loop pass,
+only while the text queue is empty, so `START` precedes the data and `END|count|last_seq` follows
+it. A notification cut short by the ATT MTU ends it with `ERROR|MTU`; 10 s without progress with
+`ERROR|LINK`; `OTA_BEGIN`, `LOG_ABORT` or a disconnect end it silently. While it runs the watch
+stays out of Stop (`SLEEP_BUSY_LINK`). The format is in PROTOCOL.md "Log download".
 
 ### Firmware update over Bluetooth
 
@@ -576,7 +600,8 @@ verify if the controller logic works but the booster does not.
 4. Browse to Timer, press bottom-left (PCB 1) to enter it, adjust with the right-hand buttons,
    then press bottom-left to start. Top-left backs out to the Timer card; a second press returns to the clock. Verify vibration/buzzer at zero,
    button 1 snoozes, and button 4 dismisses.
-5. Set a near-future alarm with `!HH:MM`, then test the same alarm controls.
+5. Set a near-future test alarm with `!HH:MM` (it stands in for the phone's next alarm until the
+   phone sends one), then test the same alarm controls.
 6. Press `r`; wait for `BLE advertising as "E-Paper Watch"`.
 7. Install/open the companion, grant nearby-device and notification permissions, and Connect.
    Before that, check the boot log (or press `q`) for `External flash JEDEC ID 0x0B4016` and a

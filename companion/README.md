@@ -126,7 +126,8 @@ as the download and the resulting messages are done (30 s at most). See *Battery
 | One-time codes | When enabled (on by default), a 4–8 digit group (also `123 456` / `123-456`) is replaced with `*` only if a code word (code, OTP, verification, PIN, password, login, …) stands in the same sentence within about 48 characters, in the text or at the adjoining edge of the other field. Never masked: money (currency symbol/code next to it, or decimals), a year 1900–2099 next to a month or inside a date, and digit groups that are part of a phone-number-shaped run (9+ digits, or 7+ after a `+`). Prefixed codes such as `G-123456` are masked even without a code word. |
 | Calls | `CATEGORY_CALL` notifications: ringing → `CALL\|RING\|caller`, answered or removed → `CALL\|END`. `CALL_REJECT` uses `TelecomManager.endCall()` when *Reject calls from the watch* is on and the permission is granted (Android 9+). Otherwise it presses the notification's Decline button if there is one. |
 | Media | `MediaSessionManager` active-session listener plus `MediaController.Callback`. `MUSIC` is sent only when the state or track changes or the position jumps by more than 3 s (a seek; such corrections are at most 15 s apart), never periodically; `MUSIC\|0\|0\|0\|\|` means nothing is playing. Watch `MEDIA` actions control the active session. |
-| Next alarm | `AlarmManager.getNextAlarmClock()`, resent on `NEXT_ALARM_CLOCK_CHANGED`. |
+| Next alarm | `AlarmManager.getNextAlarmClock()`, resent on `NEXT_ALARM_CLOCK_CHANGED` (and a reconnect is tried at once if the watch is not connected). The watch rings at that time; it has no alarms of its own, so alarms are set on the phone. |
+| Ringing alarm | `AlarmSync`, fed by the notification listener. The clock app's ringing alarm is the notification of category alarm with a full-screen intent. When it goes away (dismissed or snoozed on the phone) the watch gets `ALARM_STOP`. `ALARM\|DISMISS` / `ALARM\|SNOOZE` from the watch press its Dismiss / Snooze button, found by title (Dismiss, Stop, Off, Done / Snooze; else the button that is not Snooze); a request that finds no ringing alarm is applied to one that starts within 60 s. Needs notification access; button titles in other languages may not be recognised. |
 | Calendar | Optional. The next visible, non-all-day, non-declined event that starts within 24 h, from `CalendarContract.Instances`. Updates when the calendar changes and when that event starts. |
 | Phone status | Battery %, charging and Do Not Disturb. Charging and DND changes are sent at once, the battery level in steps of 5 points (and at 100 %). |
 | Find phone | `FIND_PHONE\|1` rings the default alarm sound on the alarm stream and vibrates, with a Stop notification. While it rings the alarm volume is raised to at least 70 % and put back afterwards (unless you changed it meanwhile). It stops on `FIND_PHONE\|0`, on Stop, after 2 min, or when the service stops. **Find watch** sends `FIND_WATCH`. |
@@ -137,6 +138,7 @@ as the download and the resulting messages are done (30 s at most). See *Battery
 | Watch settings | Vibration, quiet mode and the notification alert tone (None/Chirp/Double/Rise/Fall/Triple). A change on the phone sends `SETTINGS`; choosing a tone while connected also sends `TONE_PREVIEW`. A `SETTINGS` from the watch updates the phone's copy. The phone's copy wins at session start; until a tone has been chosen on either side the phone omits the tone field (watch keeps its own). |
 | Health Connect | Optional step sync, see below. |
 | Firmware update | **Update watch firmware**, see below. |
+| Watch logs | **Download watch logs**, see below. |
 
 ### Health Connect step sync
 
@@ -176,6 +178,26 @@ version. During a transfer the service holds a partial wake lock, requests high 
 sends `OTA_ABORT`. A link drop fails the transfer (the watch discards its copy); start again.
 `OTA_BEGIN.version` is the file name without extension (16 characters). USB DFU remains the recovery
 path.
+
+### Watch logs over Bluetooth
+
+**Download watch logs** opens a screen with the power log and the climate log. **Download from
+watch** fetches only the records newer than the phone's copy (`LOG_BEGIN` with `after_seq` = the
+newest record held minus one; that first record is compared with the stored one, and if it
+differs, or the watch's newest record is older than the phone's, the watch log was erased and the
+copy starts over). Records arrive as notifications on the log data characteristic, are checked
+(packet counter, CRC-32 of every record) by `LogStream` and appended to `files/logs/*.bin` as
+stored on the watch (`LogStore`); a lost packet or bad record resumes after the last good record,
+up to three times. Packets are min(MTU − 3, 180) bytes, 20 after an `ERROR|MTU`. The download runs
+in the link service with high connection priority and a partial wake lock (`epaperwatch:logs`,
+15 min at most); a link drop keeps what arrived, and the next download continues from there.
+**Save as CSV…** writes the phone's whole copy through the system file picker in the watch's USB
+console format, so `code/tools/power_log.py --csv` and `climate_log.py --csv` read it. **Delete
+phone copy** only clears the phone's records. A download and a firmware update never run at the
+same time.
+If the watch's `HELLO` offers logs (flag `8`) but the phone's cached service list has no log
+characteristic (a bonded phone keeps the old list after a firmware update), the service clears
+Android's GATT cache once (hidden `BluetoothGatt.refresh()`) and reconnects.
 
 ## Battery
 

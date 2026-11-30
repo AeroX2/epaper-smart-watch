@@ -1,4 +1,4 @@
-"""PlatformIO pre-build script: fixes two bugs in STM32duinoBLE 1.5.0.
+"""PlatformIO pre-build script: fixes bugs in STM32duinoBLE 1.5.0.
 
 1. Pairing. ATTClass::getPeerEncrptingConnectionHandle() returns
    ATT_MAX_PEERS + 1 (9) for "no peer is pairing", and HCI.cpp treats any
@@ -16,6 +16,14 @@
    firmware transfer timed out on the first chunk. Long protocol messages were
    at risk too. The buffer becomes 1024 bytes: several full packets.
 
+3. Sending after a disconnect. HCIClass counts ACL packets the controller
+   has not completed and sendAclPkt() polls, without a timeout, until one is
+   free. A disconnect frees them all (the controller sends no "completed" for
+   them), but the count was never reset, so a link lost with the buffers full
+   made the next send spin until the watchdog reset the watch. Log downloads
+   keep the buffers full. The count is now reset on disconnect, and
+   aclBufferFree() lets the application skip a send instead of waiting.
+
 The library lives in .pio/libdeps (not in git), so the fixes are applied there
 before each build. It is idempotent and fails the build if the library text
 is not what it expects, for example after a version change.
@@ -28,7 +36,14 @@ EDITS = {
     "ATT.cpp": [("  return ATT_MAX_PEERS + 1;\n}\n// Get the encryption state",
                  "  return 0xFFFF;\n}\n// Get the encryption state", 1)],
     "HCI.cpp": [("if(connectionHandle>ATT_MAX_PEERS){",
-                 "if(connectionHandle==0xFFFF){", 2)],
+                 "if(connectionHandle==0xFFFF){", 2),
+                ("    L2CAPSignaling.removeConnection(disconnComplete->handle, disconnComplete->reason);\n",
+                 "    L2CAPSignaling.removeConnection(disconnComplete->handle, disconnComplete->reason);\n"
+                 "    _pendingPkt = 0;  // patch_libraries.py: the controller freed them\n", 1)],
+    "HCI.h": [("  virtual int sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data);\n",
+               "  virtual int sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data);\n"
+               "  // patch_libraries.py: sendAclPkt() would not have to wait.\n"
+               "  bool aclBufferFree() const { return _pendingPkt < _maxPkt; }\n", 1)],
     # A previous ACL packet not taken by CPU2 made every send spin for 10 s,
     # long enough (twice) for the 20 s watchdog. Give up after 250 ms instead;
     # the application restarts Bluetooth if CPU2 stays silent.
@@ -52,7 +67,9 @@ if utility.is_dir():
         text = path.read_bytes().decode("utf8")
         changed = False
         for old, new, count in edits:
-            if text.count(new) == count and old not in text:
+            # Already applied. Some fixes only add lines, so their new text
+            # still contains the old.
+            if text.count(new) == count and (old in new or old not in text):
                 continue
             if text.count(old) != count:
                 raise SystemExit(

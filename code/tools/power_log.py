@@ -3,6 +3,9 @@
     python tools/power_log.py COM27                 # read, save, summarise
     python tools/power_log.py --csv power_log.csv   # summarise a saved file
 
+A CSV saved by the companion app (Download watch logs, Save as CSV) has the same
+columns and is read with --csv.
+
 The watch writes one record a minute to external flash (console `c` dumps
 it, `C` twice erases it). Each record covers the minute before it: time in
 Stop 2 (deep sleep), in ordinary Sleep (CPU halted but every clock and the

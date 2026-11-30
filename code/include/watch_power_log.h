@@ -76,6 +76,8 @@ class WatchPowerLog {
   // Erases every sector that holds records.
   void clear(Print& out);
   void printStatus(Print& out) const;
+  // For reading records a few at a time (download over Bluetooth).
+  WatchFlashRing& ring() { return ring_; }
 
  private:
   WatchFlashRing ring_{REGION_START, REGION_SIZE, RECORD_SIZE};

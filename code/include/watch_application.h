@@ -20,6 +20,7 @@
 #include "watch_rtc.h"
 #include "watch_dfu.h"
 #include "watch_flash.h"
+#include "watch_log_transfer.h"
 #include "watch_ota.h"
 #include "watch_ui.h"
 #include "watch_watchdog.h"
@@ -50,6 +51,7 @@ class WatchApplication {
   uint8_t helloFlags() const;
   void loadStoredSettings();
   void persistSettings();
+  void persistPhoneAlarm();
   void serviceBleTransport();
   bool ensureSystemClock();
   void syncButtonCorners();
@@ -122,6 +124,8 @@ class WatchApplication {
   WatchPower power_;
   WatchPowerLog power_log_;
   WatchClimateLog climate_log_;
+  // After both logs: it holds references to their rings.
+  WatchLogTransfer log_transfer_;
 
   static WatchApplication* instance_;
   bool in_background_ = false;

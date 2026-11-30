@@ -862,9 +862,6 @@ WatchUiAction WatchUi::previous(WatchUiModel& model) {
     forget_armed_ = false;
     return WatchUiAction::None;
   }
-  if (screen_ == WatchScreen::Alarms) {
-    selected_alarm_ = selected_alarm_ == 0 ? 1 : 0;
-  }
   return WatchUiAction::None;
 }
 
@@ -904,9 +901,6 @@ WatchUiAction WatchUi::next(WatchUiModel& model) {
         static_cast<uint8_t>((selected_setting_ + 1) % SETTING_COUNT);
     forget_armed_ = false;
     return WatchUiAction::None;
-  }
-  if (screen_ == WatchScreen::Alarms) {
-    selected_alarm_ = static_cast<uint8_t>((selected_alarm_ + 1) % 2);
   }
   return WatchUiAction::None;
 }
@@ -973,13 +967,6 @@ WatchUiAction WatchUi::select(WatchUiModel& model) {
       }
       model.timer_running = !model.timer_running;
       return WatchUiAction::TimerChanged;
-    case WatchScreen::Alarms:
-      if (selected_alarm_ == 0) {
-        model.weekday_alarm_on = !model.weekday_alarm_on;
-      } else {
-        model.weekend_alarm_on = !model.weekend_alarm_on;
-      }
-      return WatchUiAction::AlarmChanged;
     case WatchScreen::Music:
       return WatchUiAction::MediaPlayPause;
     case WatchScreen::Settings:
@@ -1547,8 +1534,7 @@ void WatchUi::drawClassicClock(const WatchUiModel& model) {
 
   // Status belongs at the edge, not in the primary information hierarchy.
   canvas_.icon(WatchIcon::Battery, 28, 133, 16);
-  if (model.weekday_alarm_on || model.weekend_alarm_on ||
-      model.next_alarm_utc != 0) {
+  if (model.next_alarm_utc != 0) {
     canvas_.icon(WatchIcon::Alarms, 212, 133, 16);
   }
   if (model.notification_count > 0) {
@@ -2007,39 +1993,30 @@ void WatchUi::drawAlarms(const WatchUiModel& model) {
     canvas_.pixel(x + 2, 90);
   }
 
-  // Rows: the time large on the left, which days beside it, a switch.
-  char weekday[8];
-  snprintf(weekday, sizeof(weekday), "%02u:%02u", model.alarm_hour,
-           model.alarm_minute);
-  const char* times[] = {weekday, "09:00"};
-  const char* days[] = {"MON-FRI", "SAT-SUN"};
-  const bool on[] = {model.weekday_alarm_on, model.weekend_alarm_on};
-  for (uint8_t row = 0; row < 2; ++row) {
-    const int16_t top = static_cast<int16_t>(109 + row * 40);
-    const bool selected = inside_ && selected_alarm_ == row;
-    if (selected) {
-      drawPill(26, top - 9, 188, 34);
-    }
-    leftTextAt(WatchAssets::LakeDate20, times[row], 38, top, !selected);
-    leftTextAt(WatchAssets::Ui16, days[row], 100, top + 2, !selected);
-    drawSwitch(178, top, on[row], selected);
+  // The phone's next alarm: the watch has none of its own. Time large, the
+  // day under it.
+  const uint32_t alarm =
+      model.next_alarm_utc != 0 && model.time_valid
+          ? utcToLocal(model.next_alarm_utc, model.utc_offset_seconds)
+          : 0;
+  if (alarm != 0 && alarm >= model.local_epoch) {
+    const LocalTime when = localTime(alarm);
+    char time_text[8];
+    snprintf(time_text, sizeof(time_text), "%02u:%02u", when.hour,
+             when.minute);
+    textAt(WatchAssets::LakeDate20, time_text, 120, 110);
+    const uint32_t today = model.local_epoch / 86400UL;
+    const char* day = when.day_index == today       ? "TODAY"
+                      : when.day_index == today + 1 ? "TOMORROW"
+                                                    : WEEKDAYS[when.weekday];
+    textAt(WatchAssets::Ui16, day, 120, 140);
+  } else {
+    textAt(WatchAssets::LakeReading18, "NO ALARM", 120, 112);
+    textAt(WatchAssets::Ui16, "SET ONE ON THE PHONE", 120, 140);
   }
 
-  if (model.alarm_ringing) {
-    textAt(WatchAssets::LakeReading18, "RINGING", 120, 184);
-  } else if (model.next_alarm_utc != 0 && model.time_valid) {
-    const uint32_t alarm =
-        utcToLocal(model.next_alarm_utc, model.utc_offset_seconds);
-    if (alarm >= model.local_epoch) {
-      char when[16];
-      char line[32];
-      formatLocalTime(when, sizeof(when), alarm, model.local_epoch);
-      snprintf(line, sizeof(line), "PHONE  %s", when);
-      canvas_.centeredFittedFontText(
-          WatchAssets::Ui16, line, 120,
-          184 - peek::capOffset(WatchAssets::Ui16), 160);
-    }
-  }
+  textAt(WatchAssets::Ui16, model.alarm_ringing ? "RINGING" : "FROM PHONE",
+         120, 184);
 }
 
 // Alarm or timer going off: white on black so it reads as an alert at a

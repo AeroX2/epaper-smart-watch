@@ -468,7 +468,7 @@ drawUpcoming(110);
 
 // Status belongs at the edge, not in the primary information hierarchy.
 c.icon(Icon.Battery, 28, 133, 16);
-if (m.weekday_alarm_on || m.weekend_alarm_on || m.next_alarm_utc !== 0) {
+if (m.next_alarm_utc !== 0) {
   c.icon(Icon.Alarms, 212, 133, 16);
 }
 if (m.notification_count > 0) c.icon(Icon.Notifications, 28, 160, 16);
@@ -995,8 +995,6 @@ const FIELDS = [
     value: "Alexandra Montgomery-Smith", max: 28 },
   { id: "notif_text", label: "Newest notification text (56 chars)", type: "text",
     value: "Running about ten minutes late, save me a seat please!", max: 56 },
-  { id: "weekday_alarm_on", label: "Weekday alarm on", type: "checkbox", value: true },
-  { id: "weekend_alarm_on", label: "Weekend alarm on", type: "checkbox", value: false },
   { id: "event_title", label: "Next event title (28 chars)", type: "text",
     value: "Dentist", max: 28 },
   { id: "event_minutes", label: "Event starts in (min, 0 = none)", type: "number",
@@ -1090,9 +1088,6 @@ function buildModel() {
     notification_count: fieldValue("notification_count"),
     notifications: [{ app: fieldValue("notif_app"), title: fieldValue("notif_title"),
                       text: fieldValue("notif_text") }],
-    weekday_alarm_on: fieldValue("weekday_alarm_on"),
-    weekend_alarm_on: fieldValue("weekend_alarm_on"),
-    alarm_hour: 7, alarm_minute: 30,
     event_title: fieldValue("event_title"),
     event_utc: event > 0 ? local - (local % 60) + event * 60 : 0,
     next_alarm_utc: alarm > 0 ? local - (local % 60) + alarm * 60 : 0,

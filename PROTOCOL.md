@@ -12,10 +12,13 @@ This is the contract between the watch firmware (`code/`) and the Android compan
 | Phone → watch | `7BD10001-6B10-4A21-9D6A-3A56B35C1000` | Write, Write Without Response | 160 bytes |
 | Watch → phone | `7BD10002-6B10-4A21-9D6A-3A56B35C1000` | Read, Notify | 160 bytes |
 | OTA data | `7BD10003-6B10-4A21-9D6A-3A56B35C1000` | Write (with response) | 244 bytes |
+| Log data | `7BD10004-6B10-4A21-9D6A-3A56B35C1000` | Notify | 240 bytes |
 | Battery service | `180F` / level `2A19` | Read, Notify | 1 byte |
 
 The phone requests MTU 185 and only starts writing after the MTU exchange and the CCC
-(notification) descriptor write have both completed.
+(notification) descriptor write have both completed. When the watch has the log data
+characteristic, the phone enables its notifications too, right after the watch → phone
+ones; a failure there only disables log download.
 
 ## Framing
 
@@ -88,7 +91,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `NOTIFY_CLEAR` | `id` | Remove notification `id`; `0` clears all. |
 | `CALL` | `state`, `caller`(28) | `state` = `RING` or `END`. On `RING` the watch shows the call screen and alerts (unless quiet). `END` closes it. |
 | `MUSIC` | `state`, `position`, `duration`, `title`(24), `artist`(24) | `state`: `0` none, `1` playing, `2` paused. `position`/`duration` in seconds at the moment of sending; while playing the watch advances position itself. `0|0|0||` = nothing playing. Sent on change only, not periodically. |
-| `NEXT_ALARM` | `utc` | Phone's next alarm clock, `0` = none. |
+| `NEXT_ALARM` | `utc` | Phone's next alarm clock, `0` = none. The watch has no alarms of its own: it rings at this time (once per `utc` value, and not if it reaches the time more than 10 min late, e.g. after being off), and keeps the value in flash so it still rings with the phone away. |
 | `EVENT` | `utc`, `title`(28) | Next calendar event starting within 24 h, `0|` = none. |
 | `SUN` | `rise`, `set` | Today's sunrise and sunset at the phone's last known location, in minutes after local midnight (`0`–`1439`, `set` at least 60 after `rise`, else `NAK\|seq\|PARSE`). Sent at session start and when the date or time zone changes; not sent without a location or on polar days and nights. The watch uses 06:00 / 18:00 until it gets one. |
 | `PHONE` | `battery`, `charging`, `dnd` | Phone battery %, `1`/`0` charging, `1`/`0` Do Not Disturb or Silent ringer active (silences both tone and vibration for notifications and calls on the watch). |
@@ -99,13 +102,14 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `CAMERA` | `state\|number\|detail` | The phone's camera screen for the watch's Camera app. `state`: `CLOSED`, `OPENING`, `READY`, `COUNTDOWN` (`number` = seconds), `SAVED` (`number` = photos since it opened) or `ERROR` (`detail`, ≤ 20 chars, e.g. `NO PERMISSION`, `CAMERA BUSY`, `TAP THE PHONE`, `PHOTO FAILED`). |
 | `REQUEST` | `what` | `STATUS` or `HISTORY`. |
 | `STEPS_RESET` | — | Reset today's step count. |
+| `ALARM_STOP` | — | The phone's ringing alarm ended on the phone (dismissed or snoozed there). The watch stops ringing for it (not a timer) and does not start for the phone alarm in the next 60 s, in case the phone rang a little earlier. A phone snooze comes back as the next `NEXT_ALARM`. |
 
 ## Watch → phone messages
 
 | Type | Fields | Meaning |
 |---|---|---|
 | `ACK` / `NAK` | `seq` (, `reason`) | See reliability. |
-| `HELLO` | `proto`, `fw_version`, `flags` | Sent after receiving `HELLO`. `flags` is a decimal bit field: `1` = link encryption required (bonded), `2` = Bluetooth firmware update supported (resident-bootloader build with working external flash), `4` = external flash storage working. |
+| `HELLO` | `proto`, `fw_version`, `flags` | Sent after receiving `HELLO`. `flags` is a decimal bit field: `1` = link encryption required (bonded), `2` = Bluetooth firmware update supported (resident-bootloader build with working external flash), `4` = external flash storage working, `8` = log download supported (see below). |
 | `STATUS` | `battery`, `millivolts`, `steps`, `charging` | Sent after `HELLO`, on `REQUEST|STATUS`, when battery % changes, and at most every 10 min otherwise. `charging` `1`/`0`/`-1` unknown. |
 | `HISTORY` | `yyyymmdd`, `steps` | One message per stored day (up to 7, oldest first), on `REQUEST|HISTORY`. Followed by `HISTORY_END`. |
 | `HISTORY_END` | — | |
@@ -113,6 +117,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `MEDIA` | `action` | `PREV`, `NEXT`, `PLAY_PAUSE`. |
 | `CALL_REJECT` | — | Reject the ringing call. |
 | `FIND_PHONE` | `on` | `1` start ringing the phone, `0` stop. |
+| `ALARM` | `action` | `DISMISS` or `SNOOZE`: the phone alarm was stopped or snoozed on the watch; the phone presses that button on its ringing alarm (or on one that starts within 60 s). The watch also snoozes itself for 5 min, and drops that snooze when the next `NEXT_ALARM` is within the hour (the phone's own snooze). |
 | `CAMERA` | `action\|delay` | `OPEN` the phone's camera screen, `SHUTTER` take a photo after `delay` seconds (0, 3 or 10), `CLOSE` it. The phone answers with `CAMERA` state messages. |
 | `SETTINGS` | `vibration`, `quiet`, `tone` | Sent when changed on the watch. |
 
@@ -148,6 +153,49 @@ chunk (`OTA_STATE|ERROR|TIMEOUT`).
 
 During a transfer the phone sends no other messages except `OTA_ABORT`, and the watch
 suspends `STATUS`/`HISTORY`.
+
+## Log download (power and climate logs)
+
+Only offered when the watch's `HELLO` flags include `8`. The watch's power log and climate
+log (one record a minute each, in its external flash; `code/EXTERNAL_FLASH.md`) are sent on
+request, as stored. Nothing needs confirming on the watch.
+
+Phone → watch (ordinary seq'd messages):
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `LOG_BEGIN` | `log`, `after_seq`, `packet` | `log` = `POWER` or `CLIMATE`. Send every record whose sequence number is above `after_seq` (`0` = all), oldest first. `packet` = bytes per log data notification, header included, `20`–`240` (else `NAK\|seq\|PARSE`); the phone uses min(MTU − 3, 180). A new `LOG_BEGIN` replaces a running transfer. |
+| `LOG_ABORT` | — | Stop sending. No reply beyond the ACK. |
+
+Watch → phone:
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `LOG_STATE` | `state`, … | `START\|log\|record_size\|estimate\|newest_seq`: data follows. `record_size` is `64` (power) or `32` (climate), `estimate` an upper bound on the records to come, `newest_seq` the newest record's sequence number (`0` = empty log). If `newest_seq` is below `after_seq` the log was erased since the phone's last download (numbering restarted): `END\|0\|after_seq` follows at once, and the phone drops its copy and asks again with `0`. `END\|count\|last_seq`: everything was sent; `last_seq` is the last record's sequence number (`after_seq` when none). `ERROR\|reason`: `BUSY` (firmware update running), `NOLOG` (no external flash), `SUBSCRIBE` (log data notifications not enabled), `MTU` (a notification was cut short by the ATT MTU: ask again with `packet` `20`), `LINK` (nothing could be sent for 10 s). |
+
+Data: every notification on the log data characteristic is a 1-byte packet counter (`0`,
+`1`, `2`… wrapping from `255` to `0`, restarting at `0` with each `START`) followed by
+bytes of one stream. Every notification but the last carries exactly `packet` bytes. The
+stream is the records back to back, as stored: `PowerLogRecord` (`code/include/watch_power_log.h`)
+or `ClimateLogRecord` (`code/include/watch_climate_log.h`), little-endian, each starting with
+its u32 sequence number and ending with a CRC-32 of the bytes before it. A record may be split
+across notifications.
+
+- The watch sends no data before `START` has gone out and sends `END` after the last data
+  notification. ACKs, `STATUS` and other messages keep flowing during the transfer, and the
+  phone may send other messages.
+- The watch answers every `LOG_BEGIN` with its own `START`, so a later `START` replaces the
+  stream before it (counters restart at `0`). A `START` arriving when no download is running is
+  answered with `LOG_ABORT`.
+- The phone checks every counter and every CRC, and that `END`'s `last_seq` is the last record it
+  kept. On a gap, a bad CRC or a mismatch it keeps the records it has and asks again after the
+  last good sequence number.
+- The watch sends a data notification only when the controller has a free ACL buffer, so it
+  never waits inside the BLE library for the phone.
+- The transfer ends on disconnect, and `OTA_BEGIN` ends it. The watch stays out of deep
+  sleep while sending.
+- The phone writes its copy as the same CSV the USB console dump produces (`c` / `*`), so
+  `code/tools/power_log.py --csv` and `code/tools/climate_log.py --csv` read it.
 
 ## Link encryption (optional)
 

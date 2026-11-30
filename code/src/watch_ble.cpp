@@ -5,6 +5,8 @@
 // BLE.paired() polls the controller, which must not happen from inside a
 // write handler that is itself running under BLE.poll().
 #include <utility/ATT.h>
+// HCI.aclBufferFree() is added by tools/patch_libraries.py.
+#include <utility/HCI.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -31,6 +33,7 @@ constexpr char WATCH_TO_PHONE_UUID[] =
     "7BD10002-6B10-4A21-9D6A-3A56B35C1000";
 
 constexpr char OTA_DATA_UUID[] = "7BD10003-6B10-4A21-9D6A-3A56B35C1000";
+constexpr char LOG_DATA_UUID[] = "7BD10004-6B10-4A21-9D6A-3A56B35C1000";
 
 constexpr int PROTOCOL_VERSION = 2;
 constexpr uint8_t MAX_FIELDS = 8;
@@ -42,6 +45,7 @@ BLECharacteristic phone_to_watch(PHONE_TO_WATCH_UUID,
 BLECharacteristic watch_to_phone(WATCH_TO_PHONE_UUID, BLERead | BLENotify,
                                  WatchBle::MESSAGE_MAX);
 BLECharacteristic ota_data(OTA_DATA_UUID, BLEWrite, WatchBle::OTA_WRITE_MAX);
+BLECharacteristic log_data(LOG_DATA_UUID, BLENotify, WatchBle::LOG_PACKET_MAX);
 BLEService battery_service("180F");
 BLEUnsignedCharCharacteristic battery_level("2A19", BLERead | BLENotify);
 
@@ -188,6 +192,7 @@ bool WatchBle::begin(Print& out, bool secure, uint8_t hello_flags) {
   watch_service.addCharacteristic(phone_to_watch);
   watch_service.addCharacteristic(watch_to_phone);
   watch_service.addCharacteristic(ota_data);
+  watch_service.addCharacteristic(log_data);
   battery_service.addCharacteristic(battery_level);
   BLE.addService(watch_service);
   BLE.addService(battery_service);
@@ -409,6 +414,38 @@ bool WatchBle::outboundPending() const {
 bool WatchBle::sendPending() const {
   return ready_ && connected_ && (outbound_count_ > 0 || sending_active_) &&
          watch_to_phone.subscribed();
+}
+
+bool WatchBle::outboundIdle() const {
+  return outbound_count_ == 0 && !sending_active_;
+}
+
+bool WatchBle::logSubscribed() const {
+  return ready_ && connected_ && log_data.subscribed();
+}
+
+size_t WatchBle::sendLogPacket(const uint8_t* data, size_t length) {
+  if (busy_ || data == nullptr || length == 0 || length > LOG_PACKET_MAX ||
+      !linkUsable() || !log_data.subscribed()) {
+    return 0;
+  }
+  // No controller buffer free: sending now would wait inside the library
+  // (with no time limit) until the phone takes a packet. Try again on the
+  // next loop pass instead.
+  if (!HCI.aclBufferFree()) {
+    return 0;
+  }
+  // writeValue() can still poll the controller; phone writes that arrive
+  // meanwhile are only parsed and queued.
+  busy_ = true;
+  const int sent = log_data.writeValue(data, static_cast<int>(length));
+  busy_ = false;
+  WatchWatchdog::feed();
+  if (sent <= 0) {
+    return 0;
+  }
+  ++tx_notifications_;
+  return static_cast<size_t>(sent);
 }
 
 bool WatchBle::rxPending() const {
@@ -719,6 +756,22 @@ WatchBle::ParseResult WatchBle::parse(char* const* fields, uint8_t count,
     update.type = PhoneUpdateType::OtaEnd;
   } else if (strcmp(type, "OTA_ABORT") == 0) {
     update.type = PhoneUpdateType::OtaAbort;
+  } else if (strcmp(type, "LOG_BEGIN") == 0) {
+    // LOG_BEGIN|POWER or CLIMATE|after_seq|bytes per notification
+    if (strcmp(field(1), "POWER") == 0) {
+      n[0] = 0;
+    } else if (strcmp(field(1), "CLIMATE") == 0) {
+      n[0] = 1;
+    } else {
+      return ParseResult::Parse;
+    }
+    if (!parseUnsigned(field(2), update.utc) || field(3)[0] == '\0' ||
+        !parseInteger(field(3), LOG_PACKET_MIN, LOG_PACKET_MAX, n[1])) {
+      return ParseResult::Parse;
+    }
+    update.type = PhoneUpdateType::LogBegin;
+  } else if (strcmp(type, "LOG_ABORT") == 0) {
+    update.type = PhoneUpdateType::LogAbort;
   } else if (strcmp(type, "FIND_WATCH") == 0) {
     update.type = PhoneUpdateType::FindWatch;
   } else if (strcmp(type, "CAMERA") == 0) {
@@ -745,6 +798,8 @@ WatchBle::ParseResult WatchBle::parse(char* const* fields, uint8_t count,
     } else {
       return ParseResult::Parse;
     }
+  } else if (strcmp(type, "ALARM_STOP") == 0) {
+    update.type = PhoneUpdateType::AlarmStop;
   } else if (strcmp(type, "STEPS_RESET") == 0) {
     update.type = PhoneUpdateType::StepsReset;
   } else {

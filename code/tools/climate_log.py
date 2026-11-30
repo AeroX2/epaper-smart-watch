@@ -2,6 +2,9 @@
 
     python tools/climate_log.py COM27                    # read, save, summarise
     python tools/climate_log.py --csv climate_log.csv    # summarise a saved file
+
+A CSV saved by the companion app (Download watch logs, Save as CSV) has the same
+columns and is read with --csv.
     python tools/climate_log.py COM27 --room 29.0        # also show offsets
 
 The watch writes one record a minute to external flash (console `*` dumps

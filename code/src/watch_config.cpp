@@ -15,6 +15,7 @@ constexpr uint8_t KIND_BOND = 2;
 constexpr uint8_t KIND_STEPS = 3;
 constexpr uint8_t KIND_POWER = 4;
 constexpr uint8_t KIND_BUTTONS = 5;
+constexpr uint8_t KIND_ALARM = 6;
 
 constexpr size_t SETTINGS_LENGTH = 4;
 constexpr size_t BOND_LENGTH = 24;
@@ -24,6 +25,7 @@ constexpr size_t BUTTONS_LENGTH = 5;
 constexpr size_t BUTTONS_V1_LENGTH = 4;
 constexpr uint8_t BUTTONS_FORMAT = 3;
 constexpr uint8_t BUTTONS_FORMAT_V2 = 2;
+constexpr size_t ALARM_LENGTH = 8;
 
 }  // namespace
 
@@ -376,9 +378,31 @@ bool WatchConfigStore::saveButtons(const uint8_t roles[4]) {
   return save(KIND_BUTTONS, payload, BUTTONS_LENGTH);
 }
 
+bool WatchConfigStore::loadPhoneAlarm(StoredPhoneAlarm& alarm) {
+  uint8_t payload[ALARM_LENGTH];
+  if (!load(KIND_ALARM, payload, sizeof(payload))) {
+    return false;
+  }
+  alarm.next_utc = watchReadLe32(payload);
+  alarm.rung_utc = watchReadLe32(payload + 4);
+  return true;
+}
+
+bool WatchConfigStore::savePhoneAlarm(const StoredPhoneAlarm& alarm) {
+  uint8_t payload[ALARM_LENGTH];
+  watchWriteLe32(payload, alarm.next_utc);
+  watchWriteLe32(payload + 4, alarm.rung_utc);
+  uint8_t stored[ALARM_LENGTH];
+  if (load(KIND_ALARM, stored, sizeof(stored)) &&
+      memcmp(stored, payload, ALARM_LENGTH) == 0) {
+    return true;  // unchanged: no flash wear
+  }
+  return save(KIND_ALARM, payload, ALARM_LENGTH);
+}
+
 void WatchConfigStore::printStatus(Print& out) {
-  static const char* const NAMES[KIND_COUNT] = {"settings", "bond", "steps",
-                                                "power", "buttons"};
+  static const char* const NAMES[KIND_COUNT] = {
+      "settings", "bond", "steps", "power", "buttons", "alarm"};
   out.print(F("Config store: "));
   if (flash_ == nullptr || !flash_->present()) {
     out.println(F("no external flash (RAM only)"));
