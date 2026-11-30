@@ -48,6 +48,17 @@ bool WatchDisplayController::renderImpl(Print& out,
                     : F("Periodic full UI cleaning refresh"));
   }
 
+  if (!clean_refresh &&
+      memcmp(ui_.framebuffer(), previous_framebuffer_,
+             sizeof(previous_framebuffer_)) == 0) {
+    // Nothing on screen would change (a press with no effect, an overlay
+    // redrawn on the minute): leave the panel alone.
+    out.println(F("Watch UI unchanged; panel not refreshed"));
+    active_ = true;
+    last_rendered_minute_ = model_.minute;
+    return true;
+  }
+
   // The cleaning refresh: two quick refreshes via plain white. Passing an
   // all-black (0xFF) previous buffer forces the KW LUT to drive EVERY pixel
   // through a black -> white clearing pulse, including pixels that were

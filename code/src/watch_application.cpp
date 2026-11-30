@@ -1047,7 +1047,6 @@ void WatchApplication::servicePhoneLink() {
     log_transfer_.onDisconnect();
     model_.find_phone_active = false;
     model_.music_state = MusicState::None;
-    model_.phone_status_valid = false;
     model_.phone_dnd = false;
     bool redraw = ota_.onDisconnect(Serial);
     model_.camera_state = CameraState::Closed;
@@ -1129,7 +1128,8 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       return screen == WatchScreen::Clock &&
              (!was_valid || model_.local_epoch / 60UL != shown_minute);
     }
-    case PhoneUpdateType::Notify:
+    case PhoneUpdateType::Notify: {
+      const bool list_was_empty = model_.notification_count == 0;
       storeNotification(static_cast<uint16_t>(n[0]), update.text_a,
                         update.text_b, update.text_c);
       if (n[1] == 1) {
@@ -1151,7 +1151,10 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
           peek_pending_ = true;
         }
       }
-      return false;
+      // An open, empty list says ALL CLEAR: redraw it, or Select would
+      // dismiss a notification that was never shown.
+      return list_was_empty && screen == WatchScreen::Notifications;
+    }
     case PhoneUpdateType::NotifyClear:
       if (n[0] == 0) {
         model_.notification_count = 0;
@@ -1219,7 +1222,6 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
     }
     case PhoneUpdateType::Phone: {
       const bool dnd_changed = model_.phone_dnd != (n[2] != 0);
-      model_.phone_status_valid = true;
       model_.phone_dnd = n[2] != 0;
       if (model_.phone_dnd) {
         alarm_.stopCallAlert();
@@ -1572,9 +1574,7 @@ void WatchApplication::handleCommand(char command) {
     case 'o': case 'O': handleButton(3, millis()); break;
     case 'j': case 'J': rtc_.print(Serial); break;
     case 'r': case 'R':
-      if (startBluetooth()) {
-        rememberBluetooth(true);
-      }
+      applyUiAction(WatchUiAction::BluetoothToggle);
       break;
     case '%':
       // Deliberate hang: checks that the watchdog resets the watch and that
@@ -1965,6 +1965,11 @@ void WatchApplication::loop() {
   }
   serviceDisplayLight();
   servicePowerLog();
+  if (display_controller_.active() && ui_.screen() == WatchScreen::Clock) {
+    // The alarm service refreshes the time at most every 100 ms; a pass just
+    // before a minute boundary would leave the face a wake late.
+    rtc_.updateModel(model_);
+  }
   if (display_controller_.clockMinuteChanged()) {
     renderUi();
   }

@@ -755,8 +755,6 @@ void WatchUi::showScreen(WatchScreen screen) {
 
 WatchUiAction WatchUi::select(WatchUiModel& model) {
   if (screen_ == WatchScreen::Clock) {
-    // A double press here plays or pauses music; WatchApplication handles
-    // that and only calls select() for a single press.
     screen_ = WatchScreen::Notifications;
     inside_ = false;
     return WatchUiAction::None;

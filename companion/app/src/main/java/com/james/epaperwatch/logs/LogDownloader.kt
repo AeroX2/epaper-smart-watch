@@ -243,8 +243,9 @@ class LogDownloader(
             return
         }
         // The watch's last record must be the last one kept, or the tail was lost.
-        if (m.int(0) > 0 && m.long(1) != lastSeq) {
-            retryOrFail("the stream ended at #$lastSeq, the watch at #${m.long(1)}")
+        // LOG_STATE|END|count|last_seq: field 0 is the state word.
+        if (m.int(1) > 0 && m.long(2) != lastSeq) {
+            retryOrFail("the stream ended at #$lastSeq, the watch at #${m.long(2)}")
             return
         }
         val k = kind ?: return

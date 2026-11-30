@@ -59,6 +59,8 @@ class LogDownloadActivity : Activity() {
     )
 
     private val stateListener: () -> Unit = { render() }
+    /** Kind -> record count and the coverage text worked out for it. */
+    private val coverageCache = HashMap<LogKind, Pair<Int, String>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,7 +185,14 @@ class LogDownloadActivity : Activity() {
         for ((kind, row) in rows) {
             val count = store.count(kind)
             row.held.text = if (count == 0) "None" else "%,d records".format(count)
-            row.covers.text = coverage(kind)
+            // Reading the first and last record opens the file: only when the copy changed
+            // (this runs several times a second during a download).
+            val cached = coverageCache[kind]
+            row.covers.text = if (cached != null && cached.first == count) {
+                cached.second
+            } else {
+                coverage(kind).also { coverageCache[kind] = count to it }
+            }
             val canDownload = connected && supported && !busy && !OtaState.busy
             setEnabled(row.download, canDownload)
             row.download.text = if (busy && LogState.kind == kind) "Downloading…" else "Download from watch"

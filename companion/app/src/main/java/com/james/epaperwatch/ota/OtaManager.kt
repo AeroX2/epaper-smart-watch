@@ -77,8 +77,12 @@ class OtaManager(
     }
     private val drainDone = Runnable { sendEnd() }
     private val installTimeout = Runnable {
-        finish(Phase.FAILED, "The watch did not come back with an install result. Switch Bluetooth on at the " +
-            "watch and check its firmware version; USB DFU remains the recovery path.")
+        // The link may never have dropped: failTransfer also resumes the traffic held back.
+        failTransfer(
+            "The watch did not come back with an install result. Switch Bluetooth on at the " +
+                "watch and check its firmware version; USB DFU remains the recovery path.",
+            abort = false,
+        )
     }
     private val reportTimeout = Runnable {
         finish(Phase.DONE, "The watch restarted but sent no install report. " +

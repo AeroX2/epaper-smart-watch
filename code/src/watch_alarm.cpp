@@ -95,10 +95,10 @@ uint32_t WatchAlarm::msUntilNextEvent(uint32_t now) {
     }
   }
   const time_t epoch = rtc_.epoch();
-  if (snooze_until_ != 0) {
-    consider(snooze_until_ <= epoch
-                 ? 0
-                 : static_cast<uint32_t>(snooze_until_ - epoch) * 1000UL);
+  if (snooze_until_utc_ != 0) {
+    const int64_t wait =
+        snooze_until_utc_ - (static_cast<int64_t>(epoch) - rtc_.utcOffset());
+    consider(wait <= 0 ? 0 : static_cast<uint32_t>(wait) * 1000UL);
   }
   if (model_.time_valid && epoch > 0) {
     const uint32_t second_of_day = static_cast<uint32_t>(epoch % 86400);
@@ -172,12 +172,16 @@ void WatchAlarm::notifyAlert(bool vibrate, uint8_t tone_number) {
 
 void WatchAlarm::dismiss(Print& out) {
   if (!model_.timer_ringing) {
-    snooze_until_ = 0;  // stopping a timer leaves a snoozed alarm pending
+    snooze_until_utc_ = 0;  // stopping a timer leaves a snoozed alarm pending
   }
   model_.alarm_ringing = false;
   model_.timer_ringing = false;
   stopOutput();
   out.println(F("Alarm dismissed."));
+}
+
+int64_t WatchAlarm::utcNow() {
+  return static_cast<int64_t>(rtc_.epoch()) - rtc_.utcOffset();
 }
 
 void WatchAlarm::snooze(Print& out) {
@@ -186,7 +190,7 @@ void WatchAlarm::snooze(Print& out) {
     return;
   }
   model_.alarm_ringing = false;
-  snooze_until_ = rtc_.epoch() + 5 * 60;
+  snooze_until_utc_ = utcNow() + 5 * 60;
   stopOutput();
   out.println(F("Alarm snoozed for 5 minutes."));
 }
@@ -378,9 +382,11 @@ bool WatchAlarm::service(Print& out) {
   }
 
   const time_t current_epoch = rtc_.epoch();
-  if (snooze_until_ != 0 && current_epoch >= snooze_until_ &&
+  if (snooze_until_utc_ != 0 &&
+      static_cast<int64_t>(current_epoch) - rtc_.utcOffset() >=
+          snooze_until_utc_ &&
       start(F("snooze complete"), false, out)) {
-    snooze_until_ = 0;
+    snooze_until_utc_ = 0;
     ui_changed = true;
   }
   // Nobody there (watch off the wrist, phone away): stop after a while
@@ -399,7 +405,9 @@ bool WatchAlarm::service(Print& out) {
     const int64_t now_utc =
         static_cast<int64_t>(current_epoch) - rtc_.utcOffset();
     const int64_t late = now_utc - static_cast<int64_t>(model_.next_alarm_utc);
-    if (late >= 0) {
+    if (late >= 0 && !model_.alarm_ringing) {
+      // While something else rings the alarm waits its turn, like a timer
+      // at zero: marking it rung here would lose it.
       rung_alarm_utc_ = model_.next_alarm_utc;
       alarm_rung_changed_ = true;
       if (phone_stop_ms_ != 0 && now - phone_stop_ms_ < PHONE_STOP_HOLD_MS) {

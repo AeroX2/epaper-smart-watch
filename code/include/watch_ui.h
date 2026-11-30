@@ -135,7 +135,6 @@ struct WatchUiModel {
   int16_t sunset_minutes = 18 * 60;
   char event_title[29]{};
 
-  bool phone_status_valid = false;
   bool phone_dnd = false;
   bool find_phone_active = false;
   // USB power present (the board has no charger status line; with USB in,

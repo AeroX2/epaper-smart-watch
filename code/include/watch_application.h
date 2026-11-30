@@ -86,7 +86,7 @@ class WatchApplication {
   void parseCapturedCommand();
   void handleCommand(char command);
   void pollButtons();
-  // at_ms: when the press was released (double presses are timed by it).
+  // at_ms: when the button went down (double presses are timed by it).
   void handleButton(size_t index, uint32_t at_ms);
 
   // Power policy inputs (see WatchPower and the README power section).
@@ -162,8 +162,8 @@ class WatchApplication {
   // Front light switches itself off this long after it was turned on or a
   // button was last pressed.
   static constexpr uint32_t DISPLAY_LIGHT_TIMEOUT_MS = 30000;
-  // The BME280 is only measured this often unless a screen that shows its
-  // values is being drawn.
+  // The BME280 is measured this often for the screen. The per-minute climate
+  // log measures too, so this only sets the pace when there is no log.
   static constexpr uint32_t ENVIRONMENT_INTERVAL_MS = 5UL * 60UL * 1000UL;
   static constexpr uint32_t STATUS_INTERVAL_MS = 10UL * 60UL * 1000UL;
   uint32_t display_light_since_ms_ = 0;

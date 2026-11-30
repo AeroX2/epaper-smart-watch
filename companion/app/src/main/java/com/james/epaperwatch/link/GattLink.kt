@@ -464,8 +464,13 @@ class GattLink(
         handler.removeCallbacks(resumeSetup)
         awaitingBond = false
         secureBondRequested = false
+        // The session ends before its pending writes fail, so their callbacks see a dead
+        // link and queue nothing (an OTA_ABORT, say) onto the connection being closed.
+        if (status == Status.READY) {
+            status = Status.WAITING
+            listener.onDisconnected()
+        }
         failAllOps()
-        val wasReady = status == Status.READY
         gatt?.let {
             try {
                 it.disconnect()
@@ -480,10 +485,6 @@ class GattLink(
         logData = null
         mtu = DEFAULT_MTU
         reassembler.reset()
-        if (wasReady) {
-            status = Status.WAITING
-            listener.onDisconnected()
-        }
     }
 
     private fun onConnected(g: BluetoothGatt) {

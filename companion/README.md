@@ -2,8 +2,9 @@
 
 Kotlin companion app for the STM32WB e-paper watch. It implements the phone side of
 [`PROTOCOL.md`](../PROTOCOL.md) (protocol v2). The UI and the watch link use only Android platform
-APIs (plain `Activity`/`View`, no Compose). The one AndroidX dependency is the Health Connect client
-(with kotlinx-coroutines for its suspend API), used only for the optional step sync.
+APIs (plain `Activity`/`View`, no Compose). AndroidX is used in two optional places only: the Health
+Connect client (with kotlinx-coroutines for its suspend API) for step sync, and CameraX (with
+`androidx.activity` and Guava, which it needs) for the camera remote.
 
 ## Build, test and install
 
@@ -86,7 +87,7 @@ a new auto-connect is issued.
 ### Session
 
 After `HELLO` is ACKed the phone sends `TIME` (UTC + zone offset incl. DST, and the next DST change),
-`SETTINGS` (the phone's stored copy), `PHONE`, `NEXT_ALARM`, `EVENT`, `BUTTONS`, `MUSIC`,
+`SETTINGS` (the phone's stored copy), `PHONE`, `NEXT_ALARM`, `EVENT`, `SUN`, `BUTTONS`, `MUSIC`,
 `NOTIFY_CLEAR|0`, the newest five notifications (oldest first, `alert` 0), a ringing `CALL` if there
 is one, and `REQUEST|HISTORY`. If the watch never ACKs `HELLO`, the app drops the link and
 reconnects with backoff; after eight failed connections in a row it stops (see *Battery*).
@@ -144,10 +145,10 @@ as the download and the resulting messages are done (30 s at most). See *Battery
 
 **Sync steps to Health Connect** (off by default) checks that Health Connect is available
 (`HealthConnectClient.getSdkStatus`; it offers the Play Store page when the app is missing or too
-old) and asks for the write-steps permission through the Health Connect permission screen. The app
-has no `ComponentActivity`, so the library's `PermissionController.createRequestPermissionResultContract()`
+old) and asks for the write-steps permission through the Health Connect permission screen. The main
+screen is a plain `Activity`, not a `ComponentActivity`, so the library's `PermissionController.createRequestPermissionResultContract()`
 is used directly: its `createIntent()` is started with `startActivityForResult` and its
-`parseResult()` reads the answer. `androidx.activity` is only present as a transitive dependency.
+`parseResult()` reads the answer. Only the camera screen is a `ComponentActivity` (CameraX needs one).
 
 - `STATUS` (steps today) and `HISTORY` (finished days) are written as one `StepsRecord` per local
   day, from local midnight to min(now, next midnight), with `clientRecordId`
@@ -170,8 +171,8 @@ to a watch whose `HELLO` flags offer OTA (and that exposes the OTA data characte
 The transfer runs in the link service, so it survives rotation, leaving the screen and the display
 turning off: `OTA_BEGIN` → accept on the watch → chunks of min(240, MTU − 7) bytes, each prefixed
 with its 4-byte offset, written with response one at a time through the same GATT queue → `OTA_END`
-→ `READY` → the watch installs and restarts (about half a minute; Bluetooth has to be switched on
-again at the watch) → `INSTALLED` / `FAILED|code` in the next session, shown with the new firmware
+→ `READY` → the watch installs and restarts (about half a minute; the watch switches
+Bluetooth back on by itself) → `INSTALLED` / `FAILED|code` in the next session, shown with the new firmware
 version. During a transfer the service holds a partial wake lock, requests high connection priority
 (only while data flows; balanced, then low power again afterwards), keeps the update screen's display on, and sends nothing else except
 `OTA_ABORT`; when a transfer ends without a restart the whole session state is sent again. Cancel
@@ -209,7 +210,7 @@ The decisions are pure functions in `link/PowerPolicy.kt` (tested in `PowerPolic
 
 | Message | Sent |
 |---|---|
-| Session start burst | Once per connection: `HELLO`, the seven state messages, `NOTIFY_CLEAR\|0`, up to five notifications, `REQUEST\|HISTORY`. Always complete, because a restarted watch has lost everything. |
+| Session start burst | Once per connection: `HELLO`, the eight state messages, `NOTIFY_CLEAR\|0`, up to five notifications, `REQUEST\|HISTORY`. Always complete, because a restarted watch has lost everything. |
 | `TIME` | Session start; time, date or zone change (the date change makes this daily); otherwise when the last ACKed one is 24 h old. The watch applies daylight saving by itself from the announced change. |
 | `PHONE` | Charging or Do Not Disturb changed; battery level moved 5 points from the value the watch has, or reached 100 %. Other `BATTERY_CHANGED` broadcasts (voltage, temperature) are ignored. |
 | `MUSIC` | Track, duration or play state changed; position off by more than 3 s from where the watch has counted to, at most once per 15 s. Callbacks are debounced for 0.5 s. Never periodic. |
@@ -221,8 +222,8 @@ The decisions are pure functions in `link/PowerPolicy.kt` (tested in `PowerPolic
 **Connection priority.** A new connection starts at Android's default (balanced) for the
 session-start burst. When the last queued message has been acknowledged the app requests
 `CONNECTION_PRIORITY_LOW_POWER` and stays there: messages still flow, each taking a few hundred
-milliseconds longer. `CONNECTION_PRIORITY_HIGH` is held only while firmware data is being written and
-is given back on every way out of a transfer.
+milliseconds longer. `CONNECTION_PRIORITY_HIGH` is held only while firmware data is being written or a
+log is being downloaded, and is given back on every way out of a transfer.
 
 **Timers.** One alarm every 60 min while connected (calendar window, 24 h time resync), one at the start
 of the reported calendar event, none while disconnected. Health Connect is not called when the step count has not changed. Nothing in the app
@@ -253,9 +254,13 @@ the link service (reboot, app update) starts again. Just opening the app does no
 | `REQUEST_COMPANION_RUN_IN_BACKGROUND`, `REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND`, `REQUEST_OBSERVE_COMPANION_DEVICE_PRESENCE` | Companion device background behaviour and presence callbacks. |
 | `RECEIVE_BOOT_COMPLETED` | Start on boot. |
 | `VIBRATE` | Find phone. |
-| `WAKE_LOCK` | Firmware transfer; a few seconds of periodic work in Doze. No runtime prompt. |
+| `WAKE_LOCK` | Firmware transfer and log download; a few seconds of periodic work in Doze. No runtime prompt. |
 | `READ_CALENDAR` | Only when the calendar option is turned on. |
 | `ANSWER_PHONE_CALLS` | Only when *Reject calls from the watch* is turned on. |
+| `ACCESS_COARSE_LOCATION` | Only when the sunrise and sunset option is turned on (approximate, last known location). |
+| `CAMERA` | The first time the watch opens its Camera app. |
+| `WRITE_EXTERNAL_STORAGE` (≤9) | Saving camera-remote photos to Pictures; asked with the camera. |
+| Accessibility service (optional) | Only for the Pixel Camera option: presses its shutter. Enabled by hand in Android settings. |
 | `android.permission.health.WRITE_STEPS` | Only when *Sync steps to Health Connect* is turned on (granted in Health Connect). |
 | Notification access (special) | Notifications, calls and media. |
 

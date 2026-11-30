@@ -27,7 +27,7 @@ import com.james.epaperwatch.protocol.OutMessage
  * - Content updates of a forwarded key are rate-limited ([PowerPolicy.NOTIFY_UPDATE_MIN_MS]):
  *   a notification that edits itself every second reaches the watch at most once per
  *   interval, and the latest content wins.
- * - Removal sends NOTIFY_CLEAR; NOTIFY_DISMISS from the watch cancels the Android notification.
+ * - Removal sends NOTIFY_CLEAR; NOTIFY_DISMISS from the watch only hides it on the watch.
  *
  * Called on the notification listener's main thread.
  */

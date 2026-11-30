@@ -22,8 +22,8 @@ class WatchAlarm {
   bool stopFromPhone(Print& out);
   // The phone took over a snooze (its next alarm is the snoozed one): the
   // watch's own five-minute snooze is not needed.
-  bool snoozed() const { return snooze_until_ != 0; }
-  void cancelSnooze() { snooze_until_ = 0; }
+  bool snoozed() const { return snooze_until_utc_ != 0; }
+  void cancelSnooze() { snooze_until_utc_ = 0; }
   bool needsFastService() const;
   // Milliseconds until the next thing service() has to act on: timer expiry,
   // snooze end, the phone's alarm, or local midnight. UINT32_MAX if nothing
@@ -74,6 +74,7 @@ class WatchAlarm {
   // Rings over whatever is on screen (WatchUi draws the ringing screen).
   bool start(const __FlashStringHelper* reason, bool timer, Print& out);
   void stopOutput();
+  int64_t utcNow();
   void startNote();
   void startHaptic(const HapticStep* pattern);
   void hapticOff();
@@ -97,7 +98,9 @@ class WatchAlarm {
   static constexpr uint32_t PHONE_STOP_HOLD_MS = 60000;
   uint32_t phone_stop_ms_ = 0;  // last ALARM_STOP, 0 = none
   uint32_t next_clock_service_at_ = 0;
-  time_t snooze_until_ = 0;
+  // UTC, so a time zone or daylight-saving change during a snooze does not
+  // move it.
+  int64_t snooze_until_utc_ = 0;
   bool call_alert_ = false;
   bool find_alert_ = false;
   uint32_t find_alert_started_ = 0;

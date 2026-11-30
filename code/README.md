@@ -146,7 +146,6 @@ Wake sources in Stop 2:
 | Blocker | Meaning |
 | --- | --- |
 | Setting | Deep sleep switched off with console `0` |
-| Watchdog reset | This boot followed an IWDG reset |
 | Stop fault | The previous reset happened inside a Stop attempt, or a wake did not restore the PLL |
 | No backstop | Option bytes freeze the IWDG in Stop, or the RTC is not running |
 | USB | VDDUSB is present (its LDO is only powered from the connector), or the monitor could not be enabled |
@@ -197,7 +196,8 @@ under the default setting, with the same dual-core sequence.
 - BMA400: normal mode, 200 Hz (for tap sensing), OSR 0 (a few uA; its low-power mode cannot count steps). The step
   counter runs without an interrupt pin; `WatchActivity::pollSteps()` reads it before every render,
   `STATUS`, save and midnight roll-over, and every 10 minutes otherwise.
-- BME280: forced mode, one conversion at most every 5 minutes.
+- BME280: forced mode, one conversion a minute for the climate log (at most every 5 minutes
+  when the external flash, and with it the log, is missing).
 - MAX17048: forced into hibernate (`HIBRT = 0xFFFF`, about 4 uA instead of 23 uA); read on render
   and for `STATUS`.
 - ET011TJ1: after every update the booster is powered off and the controller held in reset with
@@ -344,8 +344,8 @@ Navigation has two explicit levels: the launcher tiles, and the app opened with 
 browsing, and never leave the current card while inside it.
 
 Implemented screens mirror the browser playground: clock, notification, timer, alarms, music,
-activity, find phone, camera, and settings (the BME280 temperature, humidity and air pressure appear on the
-clock face). Temperature, humidity, pressure, acceleration, battery
+activity, find phone, camera, and settings (the BME280 temperature and humidity appear on the
+clock face; air pressure is only logged). Temperature, humidity, battery
 percentage, battery voltage, time, timer state, alarms, and steps are live watch data. Phone
 notifications, time sync, and music metadata/control use the companion BLE link.
 
@@ -438,7 +438,7 @@ the watchdog, and the chip is in deep power-down except while an operation (or a
 transfer) holds it awake. A missing or dead chip reads as JEDEC `0xFFFFFF`/`0x000000` and every
 operation then fails immediately.
 
-`WatchConfigStore` (`watch_config.cpp`) keeps six records in `0x000000`-`0x00BFFF`, each in a
+`WatchConfigStore` (`watch_config.cpp`) keeps six records in `0x000000`-`0x00BFFF` (`0x00C000`-`0x00FFFF` is spare), each in a
 pair of 4 KiB sectors (A/B). A save erases the sector that does not hold the newest valid copy,
 writes the record there with the next sequence number and a CRC-32, and reads it back, so losing
 power at any point leaves the previous copy intact. The exact layout is documented at the top of
@@ -450,6 +450,8 @@ power at any point leaves the previous copy intact. The exact layout is document
 | Bond | `0x2000` / `0x3000` | bonded phone's identity address and link key | on pairing; erased by Forget phone or turning Secure link off |
 | Steps | `0x4000` / `0x5000` | today's day number and count, six archived days | at midnight roll-over, at most hourly while the count changes, about a minute after a step reset, and before a deliberate reboot |
 | Power | `0x6000` / `0x7000` | deep-sleep setting (console `0`/`1`/`2`) | when the console changes the setting, or Bluetooth is switched on or off |
+| Buttons | `0x8000` / `0x9000` | which PCB button is Home, Next, Previous and Select | when the layout is changed |
+| Alarm | `0xA000` / `0xB000` | the phone's next alarm and the last one the watch rang for | when either changes |
 
 Without the flash (or after a write fails, until the next boot) everything keeps working from RAM
 exactly as before. At boot the archived days are restored. Today's stored count is added back only
@@ -509,7 +511,7 @@ What the watch does with the link:
 | Feature | Watch behaviour |
 | --- | --- |
 | Time | The RTC holds local time. `TIME\|utc\|offset` sets it to `utc + offset` and stores the offset in RAM and RTC backup registers 12/13 (rewritten after `BLE.begin()` resets the backup domain). `@YYYY-MM-DDTHH:MM:SS` on the console still sets local time directly. |
-| Notifications | Up to five, newest first; `NOTIFY` replaces an existing id. Inside Messages, previous/next page through them and select dismisses the shown one from the watch only (`NOTIFY_DISMISS\|id`; it stays on the phone). With `alert` = 1 the watch gives one short vibration pulse (if Vibration is on) and plays the selected alert tone (unless Quiet is on or the tone is NONE); an alarm, find-my-watch or call alert keeps the actuators. No e-paper refresh is started. `TONE_PREVIEW\|n` plays tone n once. |
+| Notifications | Up to five, newest first; `NOTIFY` replaces an existing id. Inside Messages, previous/next page through them and select dismisses the shown one from the watch only (`NOTIFY_DISMISS\|id`; it stays on the phone). With `alert` = 1 the watch gives a double buzz (if Vibration is on) and plays the selected alert tone (unless Quiet is on or the tone is NONE); an alarm, find-my-watch or call alert keeps the actuators. The notification is shown as a pop-up for 5 s unless Messages is already open. `TONE_PREVIEW\|n` plays tone n once. |
 | Calls | `CALL\|RING` overlays a call screen and rings (vibration if enabled, plus buzzer) unless quiet mode is on. Select rejects (`CALL_REJECT`), back hides the screen, other buttons silence it. `CALL\|END` restores the previous screen. |
 | Music | State none/playing/paused; the position advances locally while playing. Inside Music, previous/next/select send `MEDIA\|PREV`, `MEDIA\|NEXT`, `MEDIA\|PLAY_PAUSE`. |
 | Upcoming | The clock face shows the next calendar event (or else the phone's next alarm) within 24 h on one line under the time. The Alarms card shows the phone alarm, which is also the watch's only alarm (it rings then). |
@@ -530,7 +532,7 @@ running) makes the watch refuse everything on an unencrypted link:
   can encrypt with that key is served. Forget phone (or `p`, or turning the setting off) erases
   the key; the bond must then be removed on the phone as well.
 - The requirement is enforced by `WatchBle`, not by the library's encrypted-characteristic
-  permission, because that code path in STM32duinoBLE 1.4.2 copies a write of up to 244 bytes
+  permission, because that code path in STM32duinoBLE 1.5.0 copies a write of up to 244 bytes
   into a 64-byte buffer. On an unencrypted link the watch therefore answers any write only with an
   unacknowledged `HELLO|2|<fw>|<flags>` (flag `1` set) at most once a second, applies nothing,
   accepts no OTA data and sends nothing else. The phone gets no ATT "insufficient encryption"

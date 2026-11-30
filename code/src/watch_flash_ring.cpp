@@ -93,7 +93,7 @@ bool WatchFlashRing::append(uint8_t* record) {
     // Starting a sector: it may hold the oldest records of a full ring.
     ok = flash_->eraseSector(address);
     erase_failed = !ok;
-    if (ok && records_ >= slots() - per_sector_) {
+    if (ok && records_ > slots() - per_sector_) {
       records_ -= per_sector_;
     }
   }

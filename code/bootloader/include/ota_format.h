@@ -1,6 +1,6 @@
 /*
- * Staged-update (OTA) header format and checks shared by the bootloader and
- * its host-side test. Implements the bootloader half of code/EXTERNAL_FLASH.md.
+ * Staged-update (OTA) header format and checks used by the bootloader.
+ * Implements the bootloader half of code/EXTERNAL_FLASH.md.
  *
  * Pure logic only: no hardware access, no dependencies beyond <stdint.h>, so
  * the same code can be compiled for the PC.

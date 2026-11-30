@@ -188,6 +188,14 @@ bool Bme280::begin() {
   return true;
 }
 
+namespace {
+// BME280 datasheet operating range.
+constexpr float BME280_MIN_C = -40.0F;
+constexpr float BME280_MAX_C = 85.0F;
+constexpr float BME280_MIN_HPA = 300.0F;
+constexpr float BME280_MAX_HPA = 1100.0F;
+}  // namespace
+
 bool Bme280::read(EnvironmentReading& reading) {
   if (address_ == 0) {
     return false;
@@ -201,8 +209,15 @@ bool Bme280::read(EnvironmentReading& reading) {
   reading.pressure_hpa = device_.readPressure() / 100.0F;
   reading.humidity_percent = device_.readHumidity();
   reading.has_humidity = true;
-  return !isnan(reading.temperature_c) && !isnan(reading.pressure_hpa) &&
-         !isnan(reading.humidity_percent);
+  // The library does not report a failed transfer: it computes from whatever
+  // was in its buffer. Anything outside the sensor's operating range (which
+  // also catches NaN) is a failed read.
+  const auto within = [](float value, float low, float high) {
+    return value >= low && value <= high;
+  };
+  return within(reading.temperature_c, BME280_MIN_C, BME280_MAX_C) &&
+         within(reading.pressure_hpa, BME280_MIN_HPA, BME280_MAX_HPA) &&
+         within(reading.humidity_percent, 0.0F, 100.0F);
 }
 
 uint8_t Bme280::address() const {

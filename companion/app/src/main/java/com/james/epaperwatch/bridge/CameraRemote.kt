@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -55,7 +54,7 @@ object CameraRemote {
 
     private val openTimeout = Runnable {
         val context = appContext ?: return@Runnable
-        val shown = if (pixelMode) pixelShown else current() != null
+        val shown = if (pixelMode) pixelShown else current()?.visible == true
         if (!shown) {
             Log.w(TAG, "Camera did not open from the background")
             showTapNotification(context)
@@ -85,10 +84,12 @@ object CameraRemote {
             return
         }
         val open = current()
-        if (open != null) {
+        if (open != null && open.visible) {
             open.reportState()
             return
         }
+        // Not there, or stopped behind Home or a locked screen (its camera is unbound then):
+        // bring it to the front.
         try {
             context.startActivity(intent(context))
         } catch (e: RuntimeException) {
@@ -223,11 +224,9 @@ object CameraRemote {
 
     private fun showTapNotification(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Camera remote", NotificationManager.IMPORTANCE_HIGH),
-            )
-        }
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Camera remote", NotificationManager.IMPORTANCE_HIGH),
+        )
         val target = if (pixelMode) {
             Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
                 .setPackage(PixelCameraShutter.PIXEL_CAMERA)
@@ -239,13 +238,7 @@ object CameraRemote {
             context, 0, target,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(context, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
-        val notification = builder
+        val notification = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
             .setContentTitle("Watch camera")
             .setContentText("Tap to open the camera for the watch")

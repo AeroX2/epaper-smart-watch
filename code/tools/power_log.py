@@ -79,6 +79,28 @@ def bits(value: int, names: dict[int, str]) -> list[str]:
     return [name for bit, name in names.items() if value & (1 << bit)]
 
 
+def battery_drop(sample: list[dict[str, int]]) -> tuple[int, float]:
+    """Percent used and hours covered, summed over unbroken runs of records.
+
+    A charge (or a reboot) between two runs must not count: the first reading
+    minus the last one across it says nothing about the discharge rate.
+    """
+    valid = [r for r in sample if r["flags"] & 32]
+    drop = 0
+    total_ms = 0
+    run: list[dict[str, int]] = []
+    for r in valid + [None]:
+        if r is not None and (not run or r["seq"] == run[-1]["seq"] + 1):
+            run = run + [r]
+            continue
+        if len(run) >= 2:
+            drop += run[0]["battery_pct"] - run[-1]["battery_pct"]
+            total_ms += sum(x["stop_ms"] + x["idle_ms"] + x["awake_ms"]
+                            for x in run[1:])
+        run = [r] if r is not None else []
+    return drop, total_ms / 3.6e6
+
+
 def summarise(rows: list[dict[str, int]]) -> None:
     boots = [r for r in rows if r["type"] == 1]
     intervals = [r for r in rows if r["type"] == 2]
@@ -128,12 +150,10 @@ def summarise(rows: list[dict[str, int]]) -> None:
     print(f"  Rough MCU current          {est_ma:7.2f} mA "
           f"(assumes Stop 0.01 mA, Sleep 2.5 mA, awake 7 mA)")
 
-    pcts = [(r["local_epoch"] or r["uptime_s"], r["battery_pct"]) for r in sample
-            if r["flags"] & 32]
-    if len(pcts) >= 2 and hours > 0.2:
-        drop = pcts[0][1] - pcts[-1][1]
-        print(f"  Battery                    {pcts[0][1]} % -> {pcts[-1][1]} % "
-              f"= {drop / hours:5.1f} % an hour on battery")
+    drop, drop_hours = battery_drop(sample)
+    if drop_hours > 0.2:
+        print(f"  Battery                    {drop} % used in {drop_hours:.1f} h "
+              f"= {drop / drop_hours:5.1f} % an hour on battery")
 
     print()
     print("What kept it out of deep sleep (share of battery intervals where seen)")

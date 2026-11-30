@@ -7,7 +7,6 @@ import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.provider.Settings
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -117,7 +116,7 @@ class PixelCameraShutter : AccessibilityService() {
             ) ?: return false
             return enabled.split(':').any {
                 ComponentName.unflattenFromString(it) == wanted
-            }.also { if (!it) Log.i("PixelCameraShutter", "Service not enabled") }
+            }
         }
     }
 }

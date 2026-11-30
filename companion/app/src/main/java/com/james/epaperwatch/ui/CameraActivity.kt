@@ -51,6 +51,9 @@ class CameraActivity : ComponentActivity() {
     private var photos = 0
     private var error: String? = null
     private var closedByWatch = false
+    /** Started (on screen or about to be): the camera is bound only then. */
+    var visible = false
+        private set
     private var beeper: ToneGenerator? = null
 
     private val tick = object : Runnable {
@@ -86,12 +89,39 @@ class CameraActivity : ComponentActivity() {
         CameraRemote.attach(this)
         CameraRemote.report("OPENING")
 
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        val missing = neededPermissions().filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
             startCamera()
         } else {
             setStatus("Allow the camera so the watch can take photos")
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
+            requestPermissions(missing.toTypedArray(), REQ_CAMERA)
         }
+    }
+
+    /** Saving to Pictures needs storage access before Android 10. */
+    private fun neededPermissions(): List<String> =
+        if (Build.VERSION.SDK_INT >= 29) {
+            listOf(Manifest.permission.CAMERA)
+        } else {
+            listOf(Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        CameraRemote.attach(this) // also ends the wait for a screen opened from the background
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        reportState() // the watch asked for the camera while this screen was stopped
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -110,10 +140,10 @@ class CameraActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_CAMERA) return
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+        if (neededPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
             startCamera()
         } else {
-            fail("NO PERMISSION", "Camera permission was not given")
+            fail("NO PERMISSION", "Camera or storage permission was not given")
         }
     }
 

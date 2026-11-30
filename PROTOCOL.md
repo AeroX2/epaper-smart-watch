@@ -110,7 +110,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 |---|---|---|
 | `ACK` / `NAK` | `seq` (, `reason`) | See reliability. |
 | `HELLO` | `proto`, `fw_version`, `flags` | Sent after receiving `HELLO`. `flags` is a decimal bit field: `1` = link encryption required (bonded), `2` = Bluetooth firmware update supported (resident-bootloader build with working external flash), `4` = external flash storage working, `8` = log download supported (see below). |
-| `STATUS` | `battery`, `millivolts`, `steps`, `charging` | Sent after `HELLO`, on `REQUEST|STATUS`, when battery % changes, and at most every 10 min otherwise. `charging` `1`/`0`/`-1` unknown. |
+| `STATUS` | `battery`, `millivolts`, `steps`, `charging` | Sent after `HELLO`, on `REQUEST|STATUS`, when battery % changes, and at most every 10 min otherwise. `charging` `1` on USB power, `0` on battery. |
 | `HISTORY` | `yyyymmdd`, `steps` | One message per stored day (up to 7, oldest first), on `REQUEST|HISTORY`. Followed by `HISTORY_END`. |
 | `HISTORY_END` | — | |
 | `NOTIFY_DISMISS` | `id` | User dismissed it on the watch. The phone keeps its own notification, and does not send this one to the watch again (session start included) until its content changes. |
@@ -222,7 +222,7 @@ and the link must be encrypted with a bond before the watch will talk:
 
 - Empty trailing text fields are still sent, e.g. `CALL|END|`, `EVENT|0|`, `MUSIC|0|0|0||`.
 - If the watch cannot read the seq at all it replies `NAK|0|PARSE`. Out-of-range numbers
-  (e.g. battery > 100, temperature outside ±99) are `NAK|<seq>|PARSE`.
+  (e.g. battery > 100) are `NAK|<seq>|PARSE`.
 - `STATUS` reports `battery` `-1` and `millivolts` `0` when the fuel gauge is unreadable;
   `charging` is `1` while USB power is present and `0` on battery (there is no charger-status line, so a full battery on USB also reads `1`).
 - `HISTORY` holds 6 finished days plus today (today last), kept in the watch's external flash.
