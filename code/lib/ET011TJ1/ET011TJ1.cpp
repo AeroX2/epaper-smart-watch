@@ -159,7 +159,6 @@ void ET011TJ1::prepare() {
   }
   prepared_ = true;
   controller_awake_ = false;
-  booster_on_ = false;
 }
 
 void ET011TJ1::shutdown() {
@@ -500,7 +499,6 @@ bool ET011TJ1::powerOn(Print& out) {
   }
 
   writeCommand(CMD_PON);
-  booster_on_ = true;
   if (!waitBusyCycle(1000, 5000)) {
     out.print(F("[FAIL] PON BUSY_N cycle timed out; level = "));
     out.println(busyLevel());
@@ -524,7 +522,6 @@ bool ET011TJ1::powerOff(Print& out) {
     return false;
   }
 
-  booster_on_ = false;
   out.println(F("Booster power-off complete"));
   return true;
 }
@@ -557,7 +554,6 @@ void ET011TJ1::safeShutdown(Print& out) {
     writeCommand(CMD_POF);
     lowPowerDelay(50);
   }
-  booster_on_ = false;
   holdInReset();
   out.println(F("Safety shutdown: POF sent and ET011TJ1 held in reset"));
 }
@@ -591,7 +587,6 @@ void ET011TJ1::holdInReset() {
   }
   pinMode(busy_pin_, INPUT_ANALOG);
   controller_awake_ = false;
-  booster_on_ = false;
 }
 
 void ET011TJ1::writeCommand(uint8_t command) {

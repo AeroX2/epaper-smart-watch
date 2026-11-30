@@ -22,11 +22,11 @@ void WatchClimateLog::dump(Print& out) {
         ClimateLogRecord r{};
         memcpy(&r, record, sizeof(r));
         // Fixed point printed as integers: printf has no float support here.
-        auto fixed = [](char* out, size_t size, int32_t value, int32_t scale,
+        auto fixed = [](char* text, size_t size, int32_t value, int32_t scale,
                         uint8_t places) {
           const char* sign = value < 0 ? "-" : "";
           const int32_t magnitude = value < 0 ? -value : value;
-          snprintf(out, size, "%s%ld.%0*ld", sign,
+          snprintf(text, size, "%s%ld.%0*ld", sign,
                    static_cast<long>(magnitude / scale), places,
                    static_cast<long>(magnitude % scale));
         };

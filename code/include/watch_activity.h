@@ -4,17 +4,14 @@
 
 #include "i2c_devices.h"
 
-class WatchBle;
 class WatchConfigStore;
 class WatchDiagnostics;
-class WatchRtc;
 struct WatchUiModel;
 
 class WatchActivity {
  public:
   WatchActivity(Bma400& accelerometer, WatchDiagnostics& diagnostics,
-                WatchRtc& rtc, WatchBle& ble, WatchUiModel& model,
-                WatchConfigStore& store);
+                WatchUiModel& model, WatchConfigStore& store);
 
   void begin(Print& out);
   // Reads the BMA400's own step counter into model.steps. Cheap (one I2C
@@ -61,8 +58,6 @@ class WatchActivity {
 
   Bma400& accelerometer_;
   WatchDiagnostics& diagnostics_;
-  WatchRtc& rtc_;
-  WatchBle& ble_;
   WatchUiModel& model_;
   WatchConfigStore& store_;
 

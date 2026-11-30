@@ -59,9 +59,10 @@ class MediaBridge(
     fun start() {
         if (started) return
         try {
+            val sessions = manager.getActiveSessions(component) // throws without access
             manager.addOnActiveSessionsChangedListener(sessionsListener, component, handler)
             started = true
-            bind(manager.getActiveSessions(component))
+            bind(sessions)
         } catch (_: SecurityException) {
             started = false
         }

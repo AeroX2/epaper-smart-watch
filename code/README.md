@@ -134,7 +134,7 @@ Wake sources in Stop 2:
 | --- | --- | --- |
 | RTC alarm A | EXTI 17 | Deadline / watchdog feed. Always re-armed and verified before every Stop |
 | Buttons | EXTI 2, 4, 10, 12 | Input |
-| BMA400 INT1 | EXTI 0 | Motion gestures (double tap, wrist turn), latched |
+| BMA400 INT1 | EXTI 0 | Motion gesture (double tap), latched |
 | MAX17048 ALRT | EXTI 3 | Fuel-gauge alert |
 | VDDUSB monitor (PVM1) | EXTI 31 | USB plugged in or removed |
 | IPCC CPU1 receive | EXTI 36 | BLE controller traffic (only relevant with the radio on) |
@@ -177,7 +177,8 @@ under the default setting, with the same dual-core sequence.
 ### Fail-safe ladder
 
 1. The IWDG (20 s) runs in Stop. A Stop that never ends becomes a reset.
-2. A boot that follows a watchdog reset never uses Stop.
+2. A boot that follows a watchdog reset may use Stop again (it used to be refused for that boot);
+   the reset and where the watch hung are recorded in the power log's boot record.
 3. A marker in RTC backup register 15 is set for the duration of every Stop attempt including the
    clock restart. Found set at boot, Stop is disabled for that boot whatever the reset cause.
 4. Stop is refused unless the RTC alarm is enabled, routed through EXTI 17 and enabled in the
@@ -323,9 +324,7 @@ Each press acts when the button goes down. There are no long presses and no two-
 
 Motion gestures (BMA400 on INT1, latched; tap sensing needs the 200 Hz data rate, a few uA
 more than 100 Hz; the step counter has its own fixed path): a **double tap** on the face (Z axis, sensitivity 1 of 0-7 where 0 is the most
-sensitive, taps 40-500 ms apart) shows the newest notification as the pop-up (or closes it); **turning the wrist to look** (an orientation change
-of at least 640 mg, steady for 300 ms, ending face up within about 30° of flat, z ≤ -0.85 g) lights the front light for 5 s between 19:00
-and 06:00. A button press while it is lit gives it the normal 30 s.
+sensitive, taps 40-500 ms apart) shows the newest notification as the pop-up (or closes it).
 An alarm or finished timer rings over whatever is on screen with its own white-on-black screen,
 which prints STOP and SNOOZE next to the buttons that do them. Alarm: home stops it, select snoozes it
 for 5 minutes, the other two buttons do nothing. Timer: any button stops it (a timer never snoozes). Holding
@@ -341,8 +340,7 @@ handled together, with one redraw. PB4 is
 named as the display SPI's MISO (the Arduino core needs one; the panel sends nothing back), and the
 display driver hands it straight back to the button after setting SPI up.
 
-Navigation has two explicit levels. A card says `SELECT OPEN` while browsing and shows `IN` after
-entry. This keeps the button meanings deterministic: PREV/NEXT never trigger an action while
+Navigation has two explicit levels: the launcher tiles, and the app opened with Select. This keeps the button meanings deterministic: PREV/NEXT never trigger an action while
 browsing, and never leave the current card while inside it.
 
 Implemented screens mirror the browser playground: clock, notification, timer, alarms, music,
@@ -373,11 +371,10 @@ The step counter uses the BMA400's hardware step engine, read on a slow cadence 
 step) rather than periodic raw acceleration sampling. Resetting steps records a new sensor-counter baseline without resetting the
 accelerometer itself.
 
-The Settings card is a scrolling list (five rows visible, arrows mark more rows above/below, the
-footer shows the position): Bluetooth, Quiet, LED ring, Vibration, Alert tone, Secure link,
+The Settings card is a scrolling list (five rows visible; the title shows the position, e.g. `1/7`): Bluetooth, Quiet, LED ring, Vibration, Alert tone, Secure link,
 Forget phone. Alert tone cycles NONE / CHIRP / DOUBLE / RISE / FALL / TRIPLE and plays the
 new choice. Secure link shows `N/A` without working external flash. Forget phone needs a second
-select (`OK?`) to confirm and shows `--` when no phone is bonded.
+select (`SURE?`) to confirm and shows `--` when no phone is bonded.
 
 ## Hang monitor
 
@@ -441,7 +438,7 @@ the watchdog, and the chip is in deep power-down except while an operation (or a
 transfer) holds it awake. A missing or dead chip reads as JEDEC `0xFFFFFF`/`0x000000` and every
 operation then fails immediately.
 
-`WatchConfigStore` (`watch_config.cpp`) keeps four records in `0x000000`-`0x007FFF`, each in a
+`WatchConfigStore` (`watch_config.cpp`) keeps six records in `0x000000`-`0x00BFFF`, each in a
 pair of 4 KiB sectors (A/B). A save erases the sector that does not hold the newest valid copy,
 writes the record there with the next sequence number and a CRC-32, and reads it back, so losing
 power at any point leaves the previous copy intact. The exact layout is documented at the top of
@@ -452,7 +449,7 @@ power at any point leaves the previous copy intact. The exact layout is document
 | Settings | `0x0000` / `0x1000` | vibration, quiet, alert tone, secure link | only when a value changes |
 | Bond | `0x2000` / `0x3000` | bonded phone's identity address and link key | on pairing; erased by Forget phone or turning Secure link off |
 | Steps | `0x4000` / `0x5000` | today's day number and count, six archived days | at midnight roll-over, at most hourly while the count changes, about a minute after a step reset, and before a deliberate reboot |
-| Power | `0x6000` / `0x7000` | deep-sleep setting (console `0`/`1`/`2`) | only when changed from the console |
+| Power | `0x6000` / `0x7000` | deep-sleep setting (console `0`/`1`/`2`) | when the console changes the setting, or Bluetooth is switched on or off |
 
 Without the flash (or after a write fails, until the next boot) everything keeps working from RAM
 exactly as before. At boot the archived days are restored. Today's stored count is added back only
@@ -512,7 +509,7 @@ What the watch does with the link:
 | Feature | Watch behaviour |
 | --- | --- |
 | Time | The RTC holds local time. `TIME\|utc\|offset` sets it to `utc + offset` and stores the offset in RAM and RTC backup registers 12/13 (rewritten after `BLE.begin()` resets the backup domain). `@YYYY-MM-DDTHH:MM:SS` on the console still sets local time directly. |
-| Notifications | Up to five, newest first; `NOTIFY` replaces an existing id. Inside Messages, previous/next page through them and select dismisses the shown one (`NOTIFY_DISMISS\|id`). With `alert` = 1 the watch gives one short vibration pulse (if Vibration is on) and plays the selected alert tone (unless Quiet is on or the tone is NONE); an alarm, find-my-watch or call alert keeps the actuators. No e-paper refresh is started. `TONE_PREVIEW\|n` plays tone n once. |
+| Notifications | Up to five, newest first; `NOTIFY` replaces an existing id. Inside Messages, previous/next page through them and select dismisses the shown one from the watch only (`NOTIFY_DISMISS\|id`; it stays on the phone). With `alert` = 1 the watch gives one short vibration pulse (if Vibration is on) and plays the selected alert tone (unless Quiet is on or the tone is NONE); an alarm, find-my-watch or call alert keeps the actuators. No e-paper refresh is started. `TONE_PREVIEW\|n` plays tone n once. |
 | Calls | `CALL\|RING` overlays a call screen and rings (vibration if enabled, plus buzzer) unless quiet mode is on. Select rejects (`CALL_REJECT`), back hides the screen, other buttons silence it. `CALL\|END` restores the previous screen. |
 | Music | State none/playing/paused; the position advances locally while playing. Inside Music, previous/next/select send `MEDIA\|PREV`, `MEDIA\|NEXT`, `MEDIA\|PLAY_PAUSE`. |
 | Upcoming | The clock face shows the next calendar event (or else the phone's next alarm) within 24 h on one line under the time. The Alarms card shows the phone alarm, which is also the watch's only alarm (it rings then). |

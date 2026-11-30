@@ -66,6 +66,11 @@ def read_from_watch(port: str) -> list[str]:
     raise SystemExit("The watch did not finish the dump (no POWERLOG END).")
 
 
+def local_time(epoch: int) -> dt.datetime:
+    """The watch's clock is local time stored as an epoch: read it as is."""
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc)
+
+
 def pct(part: float, whole: float) -> str:
     return f"{100.0 * part / whole:5.1f} %" if whole else "    - "
 
@@ -84,7 +89,7 @@ def summarise(rows: list[dict[str, int]]) -> None:
         if b["renders"]:
             print(f"  boot #{b['seq']}: the previous start-up stopped at stage {b['renders']}")
         if b["stop_ms"]:
-            when = (dt.datetime.utcfromtimestamp(b["local_epoch"]).strftime("%Y-%m-%d %H:%M")
+            when = (local_time(b["local_epoch"]).strftime("%Y-%m-%d %H:%M")
                     if b["local_epoch"] else f"#{b['seq']}")
             print(f"  boot {when}: hang recorded at PC=0x{b['stop_ms']:08X} "
                   f"LR=0x{b['idle_ms']:08X}, watchdog resets in a row: {b['awake_ms']}")
@@ -94,8 +99,8 @@ def summarise(rows: list[dict[str, int]]) -> None:
     last = next((r for r in reversed(rows) if r["local_epoch"]), None)
     if first and last:
         fmt = "%Y-%m-%d %H:%M"
-        print("From", dt.datetime.utcfromtimestamp(first["local_epoch"]).strftime(fmt),
-              "to", dt.datetime.utcfromtimestamp(last["local_epoch"]).strftime(fmt),
+        print("From", local_time(first["local_epoch"]).strftime(fmt),
+              "to", local_time(last["local_epoch"]).strftime(fmt),
               "(watch local time)")
 
     battery = [r for r in intervals if not r["flags"] & 4]  # not on USB
@@ -108,7 +113,7 @@ def summarise(rows: list[dict[str, int]]) -> None:
     stop = sum(r["stop_ms"] for r in sample)
     idle = sum(r["idle_ms"] for r in sample)
     awake = sum(r["awake_ms"] for r in sample)
-    hours = total_ms / 3.6e6
+    hours = total_ms / 3.6e6 or 1e-9  # no time recorded: rates print as 0
     print()
     print("Where the time went")
     print(f"  Stop 2 (deep sleep)        {pct(stop, total_ms)}")
@@ -170,7 +175,7 @@ def summarise(rows: list[dict[str, int]]) -> None:
     for r in sample:
         if not r["local_epoch"]:
             continue
-        key = dt.datetime.utcfromtimestamp(r["local_epoch"]).strftime("%Y-%m-%d %H:00")
+        key = local_time(r["local_epoch"]).strftime("%Y-%m-%d %H:00")
         buckets.setdefault(key, []).append(r)
     for key, group in buckets.items():
         t = sum(r["stop_ms"] + r["idle_ms"] + r["awake_ms"] for r in group) or 1
@@ -200,7 +205,7 @@ def main() -> int:
         parser.error("give the watch's port, or --csv with a saved log")
 
     with args.csv.open(newline="", encoding="utf-8") as f:
-        rows = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(f)]
+        rows = [{k: int(v or 0) for k, v in row.items() if k} for row in csv.DictReader(f)]
     summarise(rows)
     return 0
 

@@ -14,7 +14,6 @@ class WatchRtc {
   void updateModel(WatchUiModel& model);
   bool setDateTime(uint16_t year, uint8_t month, uint8_t day, uint8_t hour,
                    uint8_t minute, uint8_t second);
-  bool setEpoch(time_t epoch);
   // Sets local time to utc + offset and remembers the offset.
   bool setUtc(uint32_t utc, int32_t offset_seconds);
   // Local epoch (seconds since 1970 in local wall-clock time).

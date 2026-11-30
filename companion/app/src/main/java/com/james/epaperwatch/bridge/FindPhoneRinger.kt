@@ -40,7 +40,6 @@ class FindPhoneRinger(
     private var ringing = false
     private val autoStop = Runnable { stop() }
 
-    val isRinging: Boolean get() = ringing
 
     fun start() {
         if (ringing) return

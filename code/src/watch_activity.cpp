@@ -1,23 +1,16 @@
 #include "watch_activity.h"
 
-#include <math.h>
-#include <stdio.h>
 #include <string.h>
 
-#include "watch_ble.h"
 #include "watch_config.h"
 #include "watch_diagnostics.h"
-#include "watch_rtc.h"
 #include "watch_ui.h"
 
 WatchActivity::WatchActivity(Bma400& accelerometer,
-                             WatchDiagnostics& diagnostics, WatchRtc& rtc,
-                             WatchBle& ble, WatchUiModel& model,
-                             WatchConfigStore& store)
+                             WatchDiagnostics& diagnostics,
+                             WatchUiModel& model, WatchConfigStore& store)
     : accelerometer_(accelerometer),
       diagnostics_(diagnostics),
-      rtc_(rtc),
-      ble_(ble),
       model_(model),
       store_(store) {}
 

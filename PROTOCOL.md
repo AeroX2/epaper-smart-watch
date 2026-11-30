@@ -113,7 +113,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `STATUS` | `battery`, `millivolts`, `steps`, `charging` | Sent after `HELLO`, on `REQUEST|STATUS`, when battery % changes, and at most every 10 min otherwise. `charging` `1`/`0`/`-1` unknown. |
 | `HISTORY` | `yyyymmdd`, `steps` | One message per stored day (up to 7, oldest first), on `REQUEST|HISTORY`. Followed by `HISTORY_END`. |
 | `HISTORY_END` | — | |
-| `NOTIFY_DISMISS` | `id` | User dismissed it on the watch; phone cancels the Android notification. |
+| `NOTIFY_DISMISS` | `id` | User dismissed it on the watch. The phone keeps its own notification, and does not send this one to the watch again (session start included) until its content changes. |
 | `MEDIA` | `action` | `PREV`, `NEXT`, `PLAY_PAUSE`. |
 | `CALL_REJECT` | — | Reject the ringing call. |
 | `FIND_PHONE` | `on` | `1` start ringing the phone, `0` stop. |
@@ -224,8 +224,8 @@ and the link must be encrypted with a bond before the watch will talk:
 - If the watch cannot read the seq at all it replies `NAK|0|PARSE`. Out-of-range numbers
   (e.g. battery > 100, temperature outside ±99) are `NAK|<seq>|PARSE`.
 - `STATUS` reports `battery` `-1` and `millivolts` `0` when the fuel gauge is unreadable;
-  `charging` is always `-1` on current hardware (no charger-status line reaches the MCU).
-- `HISTORY` holds 6 finished days plus today (today last), RAM only — lost on reset.
+  `charging` is `1` while USB power is present and `0` on battery (there is no charger-status line, so a full battery on USB also reads `1`).
+- `HISTORY` holds 6 finished days plus today (today last), kept in the watch's external flash.
 - `HELLO.app_version` is at most 20 characters.
 - Session start, as implemented by the phone: after the list above it sends
   `NOTIFY_CLEAR|0` before the notifications, then a ringing `CALL` if any, then

@@ -13,8 +13,6 @@ class ET011TJ1 {
  public:
   static constexpr uint16_t WIDTH = 240;
   static constexpr uint16_t HEIGHT = 240;
-  static constexpr size_t FRAME_2BPP_BYTES =
-      static_cast<size_t>(WIDTH) * HEIGHT / 4;
 
   ET011TJ1(SPIClass& spi, uint32_t cs_pin, uint32_t dc_pin,
            uint32_t reset_pin, uint32_t busy_pin);
@@ -84,7 +82,6 @@ class ET011TJ1 {
   uint32_t busy_pin_;
   bool prepared_ = false;
   bool controller_awake_ = false;
-  bool booster_on_ = false;
   bool idle_bus_pins_set_ = false;
   uint32_t idle_sck_pin_ = 0;
   uint32_t unused_miso_pin_ = 0;

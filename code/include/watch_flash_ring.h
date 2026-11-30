@@ -54,6 +54,11 @@ class WatchFlashRing {
   uint32_t forEach(void (*visit)(const uint8_t* record, void* context),
                    void* context);
 
+  // Keeps the flash chip awake across several next() calls (each would
+  // otherwise wake it and put it back to sleep). Calls nest.
+  void hold();
+  void unhold();
+
   // Erases every sector that holds records; returns how many.
   uint32_t clear();
 

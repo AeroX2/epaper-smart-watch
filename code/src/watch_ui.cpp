@@ -26,19 +26,6 @@ uint8_t clampPercent(int32_t value) {
   return static_cast<uint8_t>(value);
 }
 
-const BitmapFont& fontForScale(uint8_t scale) {
-  if (scale >= 8) {
-    return WatchAssets::Clock64;
-  }
-  if (scale >= 5) {
-    return WatchAssets::Bold36;
-  }
-  if (scale >= 3) {
-    return WatchAssets::Bold22;
-  }
-  return WatchAssets::Ui16;
-}
-
 constexpr const char* SCREEN_LABELS[] = {
     "CLOCK", "MESSAGES", "TIMER", "ALARMS", "MUSIC",
     "ACTIVITY", "FIND PHONE", "CAMERA", "SETTINGS",
@@ -55,18 +42,6 @@ static_assert(sizeof(SCREEN_LABELS) / sizeof(SCREEN_LABELS[0]) ==
 static_assert(sizeof(SCREEN_ICONS) / sizeof(SCREEN_ICONS[0]) ==
                   static_cast<size_t>(WatchScreen::Count),
               "one launcher icon per screen");
-
-WatchScreen launcherScreen(int16_t index) {
-  constexpr int16_t first = static_cast<int16_t>(WatchScreen::Notifications);
-  constexpr int16_t count = static_cast<int16_t>(WatchScreen::Count) - first;
-  while (index < first) {
-    index += count;
-  }
-  while (index >= first + count) {
-    index -= count;
-  }
-  return static_cast<WatchScreen>(index);
-}
 
 // Settings rows, in list order. The list scrolls: SETTING_VISIBLE rows are
 // shown at the normal text size and the window follows the selection.
@@ -110,25 +85,9 @@ uint32_t utcToLocal(uint32_t utc, int32_t offset) {
   return local < 0 ? 0 : static_cast<uint32_t>(local);
 }
 
-// "9:05", or "TUE 9:05" when not today.
-void formatLocalTime(char* buffer, size_t size, uint32_t local_epoch,
-                     uint32_t now_local_epoch) {
-  const LocalTime when = localTime(local_epoch);
-  const uint8_t hour_12 =
-      when.hour % 12 == 0 ? 12 : static_cast<uint8_t>(when.hour % 12);
-  if (when.day_index == now_local_epoch / 86400UL) {
-    snprintf(buffer, size, "%u:%02u", hour_12, when.minute);
-  } else {
-    snprintf(buffer, size, "%s %u:%02u", WEEKDAYS[when.weekday], hour_12,
-             when.minute);
-  }
-}
-
 // Mountain lake clock face. These mirror the L block of the "Mountain lake"
 // face in tools/face_sim: tune them there, then copy the numbers here.
 namespace lake {
-// false restores the earlier clock face (WatchUi::drawClassicClock).
-constexpr bool ENABLED = true;
 constexpr int16_t BATTERY_Y = 5;
 constexpr int16_t BATTERY_WIDTH = 28;
 constexpr int16_t BATTERY_HEIGHT = 13;
@@ -474,30 +433,6 @@ void MonochromeCanvas::fillRect(int16_t x, int16_t y, int16_t width,
   }
 }
 
-void MonochromeCanvas::circle(int16_t center_x, int16_t center_y,
-                              int16_t radius, bool black) {
-  int16_t x = radius;
-  int16_t y = 0;
-  int16_t error = 1 - radius;
-  while (x >= y) {
-    pixel(center_x + x, center_y + y, black);
-    pixel(center_x + y, center_y + x, black);
-    pixel(center_x - y, center_y + x, black);
-    pixel(center_x - x, center_y + y, black);
-    pixel(center_x - x, center_y - y, black);
-    pixel(center_x - y, center_y - x, black);
-    pixel(center_x + y, center_y - x, black);
-    pixel(center_x + x, center_y - y, black);
-    ++y;
-    if (error < 0) {
-      error += static_cast<int16_t>(2 * y + 1);
-    } else {
-      --x;
-      error += static_cast<int16_t>(2 * (y - x) + 1);
-    }
-  }
-}
-
 void MonochromeCanvas::fillCircle(int16_t center_x, int16_t center_y,
                                   int16_t radius, bool black) {
   if (radius < 0) {
@@ -609,23 +544,6 @@ void MonochromeCanvas::fillPolygon(const PolygonPoint* points, uint8_t count,
   }
 }
 
-int16_t MonochromeCanvas::textWidth(const char* value, uint8_t scale) const {
-  return fontTextWidth(fontForScale(scale), value);
-}
-
-void MonochromeCanvas::text(const char* value, int16_t x, int16_t y,
-                            uint8_t scale, bool black) {
-  if (scale == 0) {
-    return;
-  }
-  fontText(fontForScale(scale), value, x, y, black);
-}
-
-void MonochromeCanvas::centeredText(const char* value, int16_t center_x,
-                                    int16_t y, uint8_t scale, bool black) {
-  centeredFontText(fontForScale(scale), value, center_x, y, black);
-}
-
 int16_t MonochromeCanvas::fontTextWidth(const BitmapFont& font,
                                         const char* value) const {
   if (value == nullptr) {
@@ -732,95 +650,8 @@ void MonochromeCanvas::icon(WatchIcon value, int16_t center_x,
   }
 }
 
-void MonochromeCanvas::character(char value, int16_t x, int16_t y,
-                                 uint8_t scale, bool black) {
-  if (value >= 'a' && value <= 'z') {
-    value = static_cast<char>(value - 'a' + 'A');
-  }
-  for (uint8_t column = 0; column < 5; ++column) {
-    const uint8_t bits = glyphColumn(value, column);
-    for (uint8_t row = 0; row < 7; ++row) {
-      if ((bits & (1U << row)) != 0) {
-        fillRect(x + column * scale, y + row * scale, scale, scale, black);
-      }
-    }
-  }
-}
-
 const uint8_t* MonochromeCanvas::data() const {
   return pixels_;
-}
-
-uint8_t MonochromeCanvas::glyphColumn(char character, uint8_t column) {
-  const uint8_t* glyph = nullptr;
-  static constexpr uint8_t DIGITS[][5] = {
-      {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00},
-      {0x42, 0x61, 0x51, 0x49, 0x46}, {0x21, 0x41, 0x45, 0x4B, 0x31},
-      {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39},
-      {0x3C, 0x4A, 0x49, 0x49, 0x30}, {0x01, 0x71, 0x09, 0x05, 0x03},
-      {0x36, 0x49, 0x49, 0x49, 0x36}, {0x06, 0x49, 0x49, 0x29, 0x1E},
-  };
-  static constexpr uint8_t LETTERS[][5] = {
-      {0x7E, 0x11, 0x11, 0x11, 0x7E}, {0x7F, 0x49, 0x49, 0x49, 0x36},
-      {0x3E, 0x41, 0x41, 0x41, 0x22}, {0x7F, 0x41, 0x41, 0x22, 0x1C},
-      {0x7F, 0x49, 0x49, 0x49, 0x41}, {0x7F, 0x09, 0x09, 0x09, 0x01},
-      {0x3E, 0x41, 0x49, 0x49, 0x7A}, {0x7F, 0x08, 0x08, 0x08, 0x7F},
-      {0x00, 0x41, 0x7F, 0x41, 0x00}, {0x20, 0x40, 0x41, 0x3F, 0x01},
-      {0x7F, 0x08, 0x14, 0x22, 0x41}, {0x7F, 0x40, 0x40, 0x40, 0x40},
-      {0x7F, 0x02, 0x0C, 0x02, 0x7F}, {0x7F, 0x04, 0x08, 0x10, 0x7F},
-      {0x3E, 0x41, 0x41, 0x41, 0x3E}, {0x7F, 0x09, 0x09, 0x09, 0x06},
-      {0x3E, 0x41, 0x51, 0x21, 0x5E}, {0x7F, 0x09, 0x19, 0x29, 0x46},
-      {0x46, 0x49, 0x49, 0x49, 0x31}, {0x01, 0x01, 0x7F, 0x01, 0x01},
-      {0x3F, 0x40, 0x40, 0x40, 0x3F}, {0x1F, 0x20, 0x40, 0x20, 0x1F},
-      {0x3F, 0x40, 0x38, 0x40, 0x3F}, {0x63, 0x14, 0x08, 0x14, 0x63},
-      {0x07, 0x08, 0x70, 0x08, 0x07}, {0x61, 0x51, 0x49, 0x45, 0x43},
-  };
-  static constexpr uint8_t SPACE[5] = {};
-  static constexpr uint8_t COLON[5] = {0x00, 0x36, 0x36, 0x00, 0x00};
-  static constexpr uint8_t PERIOD[5] = {0x00, 0x60, 0x60, 0x00, 0x00};
-  static constexpr uint8_t PERCENT[5] = {0x63, 0x13, 0x08, 0x64, 0x63};
-  static constexpr uint8_t DASH[5] = {0x08, 0x08, 0x08, 0x08, 0x08};
-  static constexpr uint8_t SLASH[5] = {0x20, 0x10, 0x08, 0x04, 0x02};
-  static constexpr uint8_t PLUS[5] = {0x08, 0x08, 0x3E, 0x08, 0x08};
-  static constexpr uint8_t QUESTION[5] = {0x02, 0x01, 0x51, 0x09, 0x06};
-  static constexpr uint8_t EXCLAMATION[5] = {0x00, 0x00, 0x5F, 0x00, 0x00};
-
-  if (character >= '0' && character <= '9') {
-    glyph = DIGITS[character - '0'];
-  } else if (character >= 'A' && character <= 'Z') {
-    glyph = LETTERS[character - 'A'];
-  } else {
-    switch (character) {
-      case ':':
-        glyph = COLON;
-        break;
-      case '.':
-        glyph = PERIOD;
-        break;
-      case '%':
-        glyph = PERCENT;
-        break;
-      case '-':
-        glyph = DASH;
-        break;
-      case '/':
-        glyph = SLASH;
-        break;
-      case '+':
-        glyph = PLUS;
-        break;
-      case '!':
-        glyph = EXCLAMATION;
-        break;
-      case '?':
-        glyph = QUESTION;
-        break;
-      default:
-        glyph = SPACE;
-        break;
-    }
-  }
-  return glyph[column < 5 ? column : 0];
 }
 
 WatchUi::WatchUi() = default;
@@ -1064,7 +895,7 @@ void WatchUi::render(const WatchUiModel& model) {
   }
   switch (screen_) {
     case WatchScreen::Clock:
-      drawClock(model);
+      drawLakeClock(model);
       break;
     case WatchScreen::Notifications:
       drawNotifications(model);
@@ -1091,7 +922,7 @@ void WatchUi::render(const WatchUiModel& model) {
       drawSettings(model);
       break;
     default:
-      drawClock(model);
+      drawLakeClock(model);
       break;
   }
 }
@@ -1131,14 +962,6 @@ const char* WatchUi::screenName() const {
 
 const uint8_t* WatchUi::framebuffer() const {
   return canvas_.data();
-}
-
-void WatchUi::drawClock(const WatchUiModel& model) {
-  if (lake::ENABLED) {
-    drawLakeClock(model);
-  } else {
-    drawClassicClock(model);
-  }
 }
 
 // Mountain lake face: a still picture that changes through the day. The sun
@@ -1296,8 +1119,10 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   char humidity[8];
   char steps_text[12];
   if (model.environment_valid) {
+    // Rounded to the nearest degree (26.9 is 27, -5.7 is -6).
+    const int16_t tenths = model.temperature_tenths_c;
     snprintf(temperature, sizeof(temperature), "%d",
-             model.temperature_tenths_c / 10);
+             (tenths + (tenths >= 0 ? 5 : -5)) / 10);
     snprintf(humidity, sizeof(humidity), "%u%%", model.humidity_percent);
   } else {
     snprintf(temperature, sizeof(temperature), "--");
@@ -1400,13 +1225,19 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   canvas_.pixel(bx + BATTERY_WIDTH - 1, by, !ink);
   canvas_.pixel(bx, by + BATTERY_HEIGHT - 1, !ink);
   canvas_.pixel(bx + BATTERY_WIDTH - 1, by + BATTERY_HEIGHT - 1, !ink);
-  canvas_.fillRect(
-      bx + 2, by + 2,
-      static_cast<int16_t>(((BATTERY_WIDTH - 4) *
-                                clampPercent(model.battery_percent) +
-                            50) /
-                           100),
-      BATTERY_HEIGHT - 4, ink);
+  if (model.battery_valid) {
+    canvas_.fillRect(
+        bx + 2, by + 2,
+        static_cast<int16_t>(((BATTERY_WIDTH - 4) *
+                                  clampPercent(model.battery_percent) +
+                              50) /
+                             100),
+        BATTERY_HEIGHT - 4, ink);
+  } else {
+    // No reading from the fuel gauge: a dash, not an empty battery.
+    canvas_.fillRect(bx + BATTERY_WIDTH / 2 - 5, by + BATTERY_HEIGHT / 2, 10,
+                     2, ink);
+  }
   canvas_.fillRect(bx + BATTERY_WIDTH, by + 4, 2, BATTERY_HEIGHT - 8, ink);
   if (model.bluetooth_connected) {
     // Phone connected: the Bluetooth rune left of the battery, mirroring
@@ -1509,62 +1340,6 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
       }
     }
   }
-}
-
-void WatchUi::drawClassicClock(const WatchUiModel& model) {
-  char buffer[32];
-  const char* weekday = WEEKDAYS[model.weekday % 7];
-  const char* month = MONTHS[(model.month >= 1 && model.month <= 12)
-                                 ? model.month - 1
-                                 : 0];
-  snprintf(buffer, sizeof(buffer), "%s  %u %s", weekday, model.day, month);
-  canvas_.centeredFontText(WatchAssets::Bold22, buffer, 120, 18);
-
-  const uint8_t hour_12 =
-      model.hour % 12 == 0 ? 12 : static_cast<uint8_t>(model.hour % 12);
-  snprintf(buffer, sizeof(buffer), "%u:%02u", hour_12, model.minute);
-  const int16_t time_width =
-      canvas_.fontTextWidth(WatchAssets::Clock64, buffer);
-  canvas_.centeredFontText(WatchAssets::Clock64, buffer, 120, 47);
-  canvas_.fontText(WatchAssets::Ui16, model.hour < 12 ? "AM" : "PM",
-                   static_cast<int16_t>(122 + time_width / 2), 87);
-
-  // One quiet line for what is coming up next (calendar or phone alarm).
-  drawUpcoming(model, 110);
-
-  // Status belongs at the edge, not in the primary information hierarchy.
-  canvas_.icon(WatchIcon::Battery, 28, 133, 16);
-  if (model.next_alarm_utc != 0) {
-    canvas_.icon(WatchIcon::Alarms, 212, 133, 16);
-  }
-  if (model.notification_count > 0) {
-    canvas_.icon(WatchIcon::Notifications, 28, 160, 16);
-  }
-  if (model.bluetooth_connected) {
-    canvas_.icon(WatchIcon::Bluetooth, 212, 160, 16);
-  }
-  canvas_.line(48, 133, 192, 133);
-
-  // Temperature and movement are useful at a glance, but deliberately
-  // secondary.
-  canvas_.icon(WatchIcon::Weather, 78, 157, 16);
-  if (model.environment_valid) {
-    snprintf(buffer, sizeof(buffer), "%dC",
-             model.temperature_tenths_c / 10);
-  } else {
-    snprintf(buffer, sizeof(buffer), "--C");
-  }
-  canvas_.centeredFontText(WatchAssets::Bold22, buffer, 78, 169);
-  canvas_.centeredFittedFontText(
-      WatchAssets::Ui16,
-      "TEMP", 78,
-      197, 72);
-
-  canvas_.icon(WatchIcon::Activity, 162, 157, 16);
-  snprintf(buffer, sizeof(buffer), "%lu",
-           static_cast<unsigned long>(model.steps));
-  canvas_.centeredFittedFontText(WatchAssets::Bold22, buffer, 162, 169, 72);
-  canvas_.centeredFontText(WatchAssets::Ui16, "STEPS", 162, 197);
 }
 
 void WatchUi::drawLauncher(const WatchUiModel& model) {
@@ -1707,24 +1482,12 @@ void WatchUi::drawSwitch(int16_t x, int16_t y, bool on, bool inverted) {
   }
 }
 
-void WatchUi::drawCardFrame(const char* title, const char* footer) {
-  canvas_.centeredFittedFontText(WatchAssets::Ui16, title, 120, 18, 140);
-  if (inside_) {
-    canvas_.centeredFittedFontText(WatchAssets::Ui16, footer, 120, 204, 150);
-  }
-}
-
 void WatchUi::drawProgress(int16_t x, int16_t y, int16_t width,
                            uint8_t percent, int16_t height) {
   canvas_.rect(x, y, width, height);
   const int16_t fill =
       static_cast<int16_t>((width - 4) * clampPercent(percent) / 100);
   canvas_.fillRect(x + 2, y + 2, fill, height - 4);
-}
-
-void WatchUi::drawToggle(int16_t x, int16_t y, bool enabled) {
-  canvas_.rect(x, y, 28, 13);
-  canvas_.fillRect(enabled ? x + 17 : x + 3, y + 3, 8, 7);
 }
 
 void WatchUi::drawWrappedText(const BitmapFont& font, const char* text,
@@ -1898,39 +1661,11 @@ void WatchUi::drawOta(const WatchUiModel& model) {
       canvas_.centeredFontText(WatchAssets::Bold22, "FAILED", 120, 96);
       canvas_.centeredFittedFontText(WatchAssets::Ui16, model.ota_detail, 120,
                                      132, 180);
-      canvas_.centeredFontText(WatchAssets::Ui16, "ANY BUTTON", 120, 170);
+      canvas_.centeredFontText(WatchAssets::Ui16, "ANY BUTTON CLOSES", 120, 170);
       break;
     default:
       break;
   }
-}
-
-void WatchUi::drawUpcoming(const WatchUiModel& model, int16_t y) {
-  if (!model.time_valid) {
-    return;
-  }
-  const uint32_t now = model.local_epoch;
-  const uint32_t event =
-      model.event_utc != 0
-          ? utcToLocal(model.event_utc, model.utc_offset_seconds)
-          : 0;
-  const uint32_t alarm =
-      model.next_alarm_utc != 0
-          ? utcToLocal(model.next_alarm_utc, model.utc_offset_seconds)
-          : 0;
-  char when[16];
-  char line[48];
-  if (event != 0 && event >= now && event - now <= 86400UL) {
-    formatLocalTime(when, sizeof(when), event, now);
-    snprintf(line, sizeof(line), "%s %s", when, model.event_title);
-  } else if (alarm != 0 && alarm >= now && alarm - now <= 86400UL) {
-    formatLocalTime(when, sizeof(when), alarm, now);
-    snprintf(line, sizeof(line), "ALARM %s", when);
-  } else {
-    return;
-  }
-  // Narrow enough to clear the status icons at the ends of the divider.
-  canvas_.centeredFittedFontText(WatchAssets::Ui16, line, 120, y, 136);
 }
 
 void WatchUi::drawTimer(const WatchUiModel& model) {
@@ -1946,27 +1681,29 @@ void WatchUi::drawTimer(const WatchUiModel& model) {
         timer_total_seconds_));
   }
   drawTitle("TIMER");
-  char buffer[12];
+  char buffer[20];
   const uint32_t minutes = model.timer_remaining_seconds / 60;
   const uint32_t seconds = model.timer_remaining_seconds % 60;
   snprintf(buffer, sizeof(buffer), "%02lu:%02lu",
            static_cast<unsigned long>(minutes),
            static_cast<unsigned long>(seconds));
   textAt(WatchAssets::LakeClock62, buffer, 120, running ? 88 : 104);
+  // What each button does, shown by that button wherever the layout puts
+  // it.
+  const auto hint = [this](const char* text, uint8_t corner) {
+    textAt(WatchAssets::LakeReading18, text, (corner & 1U) != 0 ? 170 : 70,
+           corner >= 2 ? 184 : 64);
+  };
   if (running) {
     snprintf(buffer, sizeof(buffer), "OF %lu MIN",
              static_cast<unsigned long>((timer_total_seconds_ + 59) / 60));
     textAt(WatchAssets::Ui16, buffer, 120, 142);
-    textAt(WatchAssets::LakeReading18, "RUNNING", 120, 166);
+    hint("PAUSE", model.select_corner);
   } else {
-    // Next adds a minute and Previous takes one off: show each by its
-    // button, wherever the layout puts it.
-    const auto hint = [this](const char* text, uint8_t corner) {
-      textAt(WatchAssets::LakeDate20, text, (corner & 1U) != 0 ? 170 : 70,
-             corner >= 2 ? 184 : 64);
-    };
+    // Next adds a minute and Previous takes one off.
     hint("+1", model.next_corner);
     hint("-1", model.previous_corner);
+    hint("START", model.select_corner);
     textAt(WatchAssets::Ui16,
            model.timer_remaining_seconds == 0 ? "DONE" : "MINUTES", 120, 158);
   }
@@ -2004,19 +1741,18 @@ void WatchUi::drawAlarms(const WatchUiModel& model) {
     char time_text[8];
     snprintf(time_text, sizeof(time_text), "%02u:%02u", when.hour,
              when.minute);
-    textAt(WatchAssets::LakeDate20, time_text, 120, 110);
+    textAt(WatchAssets::LakeClock62, time_text, 120, 102);
     const uint32_t today = model.local_epoch / 86400UL;
     const char* day = when.day_index == today       ? "TODAY"
                       : when.day_index == today + 1 ? "TOMORROW"
                                                     : WEEKDAYS[when.weekday];
-    textAt(WatchAssets::Ui16, day, 120, 140);
+    char line[24];
+    snprintf(line, sizeof(line), "%s  ON THE PHONE", day);
+    textAt(WatchAssets::Ui16, line, 120, 162);
   } else {
-    textAt(WatchAssets::LakeReading18, "NO ALARM", 120, 112);
-    textAt(WatchAssets::Ui16, "SET ONE ON THE PHONE", 120, 140);
+    textAt(WatchAssets::LakeDate20, "NO ALARM", 120, 112);
+    textAt(WatchAssets::Ui16, "SET ONE ON THE PHONE", 120, 142);
   }
-
-  textAt(WatchAssets::Ui16, model.alarm_ringing ? "RINGING" : "FROM PHONE",
-         120, 184);
 }
 
 // Alarm or timer going off: white on black so it reads as an alert at a
@@ -2055,7 +1791,10 @@ void WatchUi::drawMusic(const WatchUiModel& model) {
   if (model.music_state == MusicState::None) {
     textAt(WatchAssets::Bold22, "NOTHING", 120, 86);
     textAt(WatchAssets::Bold22, "PLAYING", 120, 108);
-    textAt(WatchAssets::Ui16, "Start music on the phone", 120, 146);
+    textAt(WatchAssets::Ui16,
+           model.bluetooth_connected ? "Start music on the phone"
+                                     : "Connect the phone first",
+           120, 146);
     return;
   }
 
@@ -2129,6 +1868,13 @@ void WatchUi::drawMusic(const WatchUiModel& model) {
 
 void WatchUi::drawActivity(const WatchUiModel& model) {
   constexpr uint32_t GOAL = 10000;
+  if (!model.accelerometer_valid) {
+    // No step counter: say so instead of showing a count that is not one.
+    drawTitle("ACTIVITY");
+    textAt(WatchAssets::LakeClock62, "--", 120, 68);
+    textAt(WatchAssets::Ui16, "NO STEP SENSOR", 120, 122);
+    return;
+  }
   drawRim(static_cast<uint16_t>(
       model.steps >= GOAL ? 1000 : model.steps * 1000UL / GOAL));
   drawTitle("ACTIVITY");
@@ -2217,12 +1963,17 @@ void WatchUi::drawCamera(const WatchUiModel& model) {
   canvas_.fillRect(R - ARM + 1, B - 2, ARM, 3);
   canvas_.fillRect(R - 2, B - ARM + 1, 3, ARM);
 
-  // Shutter: solid when the phone is ready, an outline otherwise.
+  // Shutter: solid when the phone is ready, an outline otherwise, with
+  // what Select does written on it.
   constexpr int16_t CX = 120, CY = 99;
   canvas_.fillCircle(CX, CY, 26);
   canvas_.fillCircle(CX, CY, 22, false);
   if (ready) {
-    canvas_.fillCircle(CX, CY, 18);
+    canvas_.fillCircle(CX, CY, 22);
+    textAt(WatchAssets::Ui16, "SNAP", CX, CY - 6, false);
+  } else if ((state == CameraState::Closed || state == CameraState::Error) &&
+             model.bluetooth_connected) {
+    textAt(WatchAssets::Ui16, "OPEN", CX, CY - 6);
   } else if (state == CameraState::Countdown) {
     char seconds[6];
     snprintf(seconds, sizeof(seconds), "%u", model.camera_number);
@@ -2266,13 +2017,6 @@ void WatchUi::drawCamera(const WatchUiModel& model) {
     snprintf(timer, sizeof(timer), "TIMER %u S", model.camera_timer_seconds);
   }
   textAt(WatchAssets::Ui16, timer, 120, 182);
-
-  const char* action = nullptr;
-  if (ready) {
-    action = "SNAP";
-  } else if (state == CameraState::Closed || state == CameraState::Error) {
-    action = model.bluetooth_connected ? "OPEN" : nullptr;
-  }
 }
 
 void WatchUi::drawSettings(const WatchUiModel& model) {

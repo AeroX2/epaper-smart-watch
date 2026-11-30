@@ -4,12 +4,11 @@
 
 #include "watch_ui.h"
 
-class WatchBle;
 class WatchRtc;
 
 class WatchAlarm {
  public:
-  WatchAlarm(WatchRtc& rtc, WatchBle& ble, WatchUi& ui, WatchUiModel& model);
+  WatchAlarm(WatchRtc& rtc, WatchUi& ui, WatchUiModel& model);
 
   void begin();
   void timerChanged();
@@ -52,7 +51,6 @@ class WatchAlarm {
   // Find-my-watch: vibrate and buzz regardless of settings for ~10 s.
   void startFindAlert(Print& out);
   bool stopFindAlert();
-  bool findAlertActive() const;
 
   // A vibration pattern: steps of (motor drive 0-255, milliseconds), ended
   // by a step of 0 ms.
@@ -81,7 +79,6 @@ class WatchAlarm {
   void hapticOff();
 
   WatchRtc& rtc_;
-  WatchBle& ble_;
   WatchUi& ui_;
   WatchUiModel& model_;
 
@@ -115,6 +112,9 @@ class WatchAlarm {
   const HapticStep* haptic_ = nullptr;
   uint32_t haptic_step_until_ = 0;
 
+  // An alarm or timer nobody answers stops by itself.
+  static constexpr uint32_t RING_MAX_MS = 5UL * 60UL * 1000UL;
+  uint32_t ring_started_ms_ = 0;
   static constexpr uint32_t FIND_ALERT_MS = 10000;
   static constexpr uint32_t CALL_ALERT_MAX_MS = 60000;
   bool alerting() const;

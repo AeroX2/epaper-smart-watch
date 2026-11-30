@@ -37,12 +37,15 @@ object AlarmSync {
 
     /** Keys of ringing alarm notifications now shown. */
     private val ringing = HashSet<String>()
+    /** Keys whose button was pressed for the watch: it already knows they ended. */
+    private val endedByWatch = HashSet<String>()
     private var pending: Action? = null
     private var pendingAt = 0L
 
     /** The listener (re)connected: start from what is shown now. */
     fun seed(ownPackage: String, active: Array<StatusBarNotification>) {
         ringing.clear()
+        endedByWatch.clear()
         active.filter { isRingingAlarm(ownPackage, it) }.forEach { ringing += it.key }
     }
 
@@ -61,6 +64,7 @@ object AlarmSync {
 
     fun onRemoved(sbn: StatusBarNotification) {
         if (!ringing.remove(sbn.key)) return
+        if (endedByWatch.remove(sbn.key)) return
         if (ringing.isEmpty()) {
             Log.i(TAG, "Phone alarm stopped on the phone; telling the watch")
             sender?.invoke(Out.alarmStop())
@@ -96,6 +100,7 @@ object AlarmSync {
         }
         try {
             button.send()
+            endedByWatch += sbn.key
         } catch (e: PendingIntent.CanceledException) {
             Log.w(TAG, "$action button of ${sbn.packageName} no longer works", e)
         }

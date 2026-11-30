@@ -72,7 +72,7 @@ a new auto-connect is issued.
   is replaced in place if a newer one arrives before it is sent.
 - `TIME` is built at the moment of each transmission attempt, so a queued or retried `TIME` is
   never stale.
-- State messages (`TIME`, `SETTINGS`, `PHONE`, `NEXT_ALARM`, `EVENT`, `BUTTONS`, `MUSIC`) count as
+- State messages (`TIME`, `SETTINGS`, `PHONE`, `NEXT_ALARM`, `EVENT`, `SUN`, `BUTTONS`, `MUSIC`) count as
   delivered only when the watch ACKed them. If one is dropped (NAK, retries exhausted, queue
   overflow) the then-current value is sent again after 5 s, doubling up to 5 min while resends keep
   being dropped. After three `PARSE`/`UNKNOWN` NAKs in a
@@ -230,7 +230,7 @@ polls; the status screen has no refresh timer.
 
 **Wake locks.** `epaperwatch:work`: taken when one of those alarms fires during a session, released
 when the download and the messages it caused are done (30 s cap). `epaperwatch:ota`: held for a
-firmware transfer and install (25 min cap).
+firmware transfer and install (25 min cap). `epaperwatch:logs`: held for a log download (15 min cap).
 
 **Reconnecting.** There is no scanning. While the watch is away the only thing that exists is a
 pending `autoConnect` in the Bluetooth controller. After a link loss the next auto-connect is opened

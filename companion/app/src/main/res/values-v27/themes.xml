@@ -1,0 +1,13 @@
+<resources>
+    <!-- API 27+: dark navigation-bar icons on the light paper colour (the base theme would
+         draw them white, unreadable). -->
+    <style name="Theme.EpaperWatch" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:colorAccent">@color/cobalt</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

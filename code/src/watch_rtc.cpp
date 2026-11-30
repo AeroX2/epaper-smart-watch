@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 namespace {
 
@@ -28,11 +29,6 @@ int64_t daysFromCivil(int32_t year, uint8_t month, uint8_t day) {
   const uint32_t day_of_era =
       year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
   return static_cast<int64_t>(era) * 146097 + day_of_era - 719468;
-}
-
-uint8_t weekdayForDate(uint16_t year, uint8_t month, uint8_t day) {
-  const int64_t days = daysFromCivil(year, month, day);
-  return static_cast<uint8_t>((days + 4) % 7);
 }
 
 
@@ -78,14 +74,19 @@ void WatchRtc::updateModel(WatchUiModel& model) {
     model.time_valid = false;
     return;
   }
-  model.hour = rtc_.getHours();
-  model.minute = rtc_.getMinutes();
-  model.second = rtc_.getSeconds();
-  model.day = rtc_.getDay();
-  model.month = rtc_.getMonth();
-  model.year = static_cast<uint16_t>(2000 + rtc_.getYear());
-  model.weekday = weekdayForDate(model.year, model.month, model.day);
-  model.local_epoch = static_cast<uint32_t>(rtc_.getEpoch());
+  // One read of the RTC, everything derived from it: separate reads of the
+  // hour and the minute could straddle a minute boundary (the clock face is
+  // redrawn exactly then) and show the old hour with the new minute.
+  const time_t now = rtc_.getEpoch();
+  struct tm local {};
+  gmtime_r(&now, &local);
+  model.hour = static_cast<uint8_t>(local.tm_hour);
+  model.minute = static_cast<uint8_t>(local.tm_min);
+  model.day = static_cast<uint8_t>(local.tm_mday);
+  model.month = static_cast<uint8_t>(local.tm_mon + 1);
+  model.year = static_cast<uint16_t>(local.tm_year + 1900);
+  model.weekday = static_cast<uint8_t>(local.tm_wday);  // 0 = Sunday
+  model.local_epoch = static_cast<uint32_t>(now);
   model.utc_offset_seconds = utc_offset_;
   model.time_valid = true;
 }
@@ -100,14 +101,6 @@ bool WatchRtc::setDateTime(uint16_t year, uint8_t month, uint8_t day,
   rtc_.setTime(hour, minute, second);
   time_trusted_ = true;
   storeOffset();
-  return true;
-}
-
-bool WatchRtc::setEpoch(time_t epoch_value) {
-  if (!ready_ || epoch_value < 946684800) {
-    return false;
-  }
-  rtc_.setEpoch(epoch_value);
   return true;
 }
 

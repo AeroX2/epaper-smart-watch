@@ -152,9 +152,6 @@ class Prefs(context: Context) {
     var watchFlags: Int
         get() = sp.getInt("watch_flags", -1)
         set(value) = sp.edit().putInt("watch_flags", value).apply()
-    var watchProto: Int
-        get() = sp.getInt("watch_proto", 0)
-        set(value) = sp.edit().putInt("watch_proto", value).apply()
     var watchBattery: Int
         get() = sp.getInt("watch_battery", -1)
         set(value) = sp.edit().putInt("watch_battery", value).apply()

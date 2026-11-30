@@ -1,7 +1,6 @@
 #include "watch_alarm.h"
 
 #include "board_pins.h"
-#include "watch_ble.h"
 #include "watch_rtc.h"
 
 namespace {
@@ -51,9 +50,8 @@ constexpr Step FIND_HAPTIC[] = {{255, 40}, {230, 260}, {0, 0}};
 
 }  // namespace
 
-WatchAlarm::WatchAlarm(WatchRtc& rtc, WatchBle& ble, WatchUi& ui,
-                       WatchUiModel& model)
-    : rtc_(rtc), ble_(ble), ui_(ui), model_(model) {}
+WatchAlarm::WatchAlarm(WatchRtc& rtc, WatchUi& ui, WatchUiModel& model)
+    : rtc_(rtc), ui_(ui), model_(model) {}
 
 void WatchAlarm::begin() {
   timer_last_tick_ = millis();
@@ -173,9 +171,11 @@ void WatchAlarm::notifyAlert(bool vibrate, uint8_t tone_number) {
 }
 
 void WatchAlarm::dismiss(Print& out) {
+  if (!model_.timer_ringing) {
+    snooze_until_ = 0;  // stopping a timer leaves a snoozed alarm pending
+  }
   model_.alarm_ringing = false;
   model_.timer_ringing = false;
-  snooze_until_ = 0;
   stopOutput();
   out.println(F("Alarm dismissed."));
 }
@@ -242,10 +242,6 @@ bool WatchAlarm::stopFindAlert() {
   return true;
 }
 
-bool WatchAlarm::findAlertActive() const {
-  return find_alert_;
-}
-
 bool WatchAlarm::start(const __FlashStringHelper* reason, bool timer,
                        Print& out) {
   if (model_.alarm_ringing) {
@@ -253,6 +249,7 @@ bool WatchAlarm::start(const __FlashStringHelper* reason, bool timer,
   }
   model_.alarm_ringing = true;
   model_.timer_ringing = timer;
+  ring_started_ms_ = millis();
   alarm_feedback_at_ = 0;
   out.print(F("Alarm started: "));
   out.println(reason);
@@ -360,9 +357,13 @@ bool WatchAlarm::service(Print& out) {
     if (elapsed_seconds > 0) {
       timer_last_tick_ += elapsed_seconds * 1000;
       if (elapsed_seconds >= model_.timer_remaining_seconds) {
+        // Stays "running" at zero while something else rings, and rings
+        // when that has been dealt with.
         model_.timer_remaining_seconds = 0;
-        model_.timer_running = false;
-        ui_changed |= start(F("timer complete"), true, out);
+        if (start(F("timer complete"), true, out)) {
+          model_.timer_running = false;
+          ui_changed = true;
+        }
       } else {
         model_.timer_remaining_seconds -= elapsed_seconds;
         const uint32_t step = (model_.timer_remaining_seconds +
@@ -377,9 +378,19 @@ bool WatchAlarm::service(Print& out) {
   }
 
   const time_t current_epoch = rtc_.epoch();
-  if (snooze_until_ != 0 && current_epoch >= snooze_until_) {
+  if (snooze_until_ != 0 && current_epoch >= snooze_until_ &&
+      start(F("snooze complete"), false, out)) {
     snooze_until_ = 0;
-    ui_changed |= start(F("snooze complete"), false, out);
+    ui_changed = true;
+  }
+  // Nobody there (watch off the wrist, phone away): stop after a while
+  // instead of buzzing until the battery is flat.
+  if (model_.alarm_ringing && now - ring_started_ms_ >= RING_MAX_MS) {
+    out.println(F("Alarm not answered; stopped."));
+    model_.alarm_ringing = false;
+    model_.timer_ringing = false;
+    stopOutput();
+    ui_changed = true;
   }
 
   // The phone's alarm, once per alarm time.

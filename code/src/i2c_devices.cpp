@@ -13,7 +13,10 @@ I2cBus::I2cBus(TwoWire& wire) : wire_(wire) {}
 // watchdog.
 void I2cBus::begin() {
   LL_RCC_HSI_Enable();
-  while (!LL_RCC_HSI_IsReady()) {
+  // The HSI starts in microseconds; bounded so a clock fault cannot hang
+  // start-up or the bus recovery (the watchdog would be the only way out).
+  for (uint32_t tries = 0; tries < 100000UL && !LL_RCC_HSI_IsReady();
+       ++tries) {
   }
   __HAL_RCC_I2C1_CONFIG(RCC_I2C1CLKSOURCE_HSI);
   wire_.begin();

@@ -51,7 +51,6 @@ class ReliableChannel(
     private val ackTimeout = Runnable { inflight?.let { retry(it, 0L, "timeout") } }
     private val resend = Runnable { inflight?.let { transmit(it) } }
 
-    val isActive: Boolean get() = active
     val pendingCount: Int get() = queue.size + if (inflight != null) 1 else 0
 
     fun start() {

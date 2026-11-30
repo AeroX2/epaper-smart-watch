@@ -238,7 +238,6 @@ object Out {
             "CAMERA",
         )
     fun request(what: String) = OutMessage("REQUEST", listOf(what), "REQUEST:$what")
-    fun stepsReset() = OutMessage("STEPS_RESET")
 
     /** The phone's ringing alarm was dismissed or snoozed on the phone. */
     fun alarmStop() = OutMessage("ALARM_STOP")

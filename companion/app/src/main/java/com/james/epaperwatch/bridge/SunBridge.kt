@@ -50,7 +50,6 @@ object SunTimes {
 class SunBridge(private val context: Context, private val prefs: Prefs) {
     fun message(): OutMessage? {
         if (!prefs.sunEnabled) return null
-        refreshLocation(context, prefs)
         val lat = prefs.sunLatitude ?: return null
         val lon = prefs.sunLongitude ?: return null
         val (rise, set) = SunTimes.compute(LocalDate.now(), ZoneId.systemDefault(), lat, lon)
@@ -69,14 +68,16 @@ class SunBridge(private val context: Context, private val prefs: Prefs) {
         fun refreshLocation(context: Context, prefs: Prefs): Boolean {
             if (!hasPermission(context)) return false
             val manager = context.getSystemService(LocationManager::class.java) ?: return false
-            val newest: Location = try {
-                manager.allProviders
-                    .mapNotNull { manager.getLastKnownLocation(it) }
-                    .maxByOrNull { it.time }
-            } catch (e: SecurityException) {
-                Log.w(TAG, "No location access", e)
-                null
-            } ?: return false
+            // Per provider: with approximate location only, the GPS provider can refuse,
+            // and that must not discard what the others have.
+            val newest: Location = manager.allProviders.mapNotNull { provider ->
+                try {
+                    manager.getLastKnownLocation(provider)
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "No access to the $provider location", e)
+                    null
+                }
+            }.maxByOrNull { it.time } ?: return false
             // 0.01 degrees is about a kilometre: plenty for sunrise, and not a precise address.
             val lat = Math.round(newest.latitude * 100) / 100.0
             val lon = Math.round(newest.longitude * 100) / 100.0

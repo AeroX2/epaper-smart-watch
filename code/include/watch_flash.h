@@ -32,7 +32,6 @@ class WatchFlash {
   // Re-reads the JEDEC ID (non-destructive). Updates present().
   bool probe();
   bool present() const { return present_; }
-  uint32_t jedecId() const { return jedec_id_; }
   // Capacity decoded from the JEDEC ID, 0 if it cannot be decoded.
   uint32_t capacityBytes() const;
 

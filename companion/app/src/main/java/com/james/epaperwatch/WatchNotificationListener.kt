@@ -48,14 +48,6 @@ class WatchNotificationListener : NotificationListenerService() {
         @Volatile
         private var instance: WatchNotificationListener? = null
 
-        fun cancel(key: String) {
-            try {
-                instance?.cancelNotification(key)
-            } catch (e: Exception) {
-                Log.w("NotificationListener", "cancel failed", e)
-            }
-        }
-
         /** `ALARM|action` from the watch: press that button on the phone's ringing alarm. */
         fun alarmFromWatch(action: String) {
             val listener = instance

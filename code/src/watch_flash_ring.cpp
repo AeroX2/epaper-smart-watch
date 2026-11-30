@@ -8,22 +8,12 @@ namespace {
 
 constexpr uint32_t ERASED = 0xFFFFFFFFUL;
 
-uint32_t readLe32(const uint8_t* bytes) {
-  uint32_t value = 0;
-  memcpy(&value, bytes, sizeof(value));
-  return value;
-}
-
-void writeLe32(uint8_t* bytes, uint32_t value) {
-  memcpy(bytes, &value, sizeof(value));
-}
-
 }  // namespace
 
 bool WatchFlashRing::valid(const uint8_t* record) const {
-  const uint32_t seq = readLe32(record);
+  const uint32_t seq = watchReadLe32(record);
   return seq != 0 && seq != ERASED &&
-         readLe32(record + record_size_ - 4) ==
+         watchReadLe32(record + record_size_ - 4) ==
              watchCrc32(record, record_size_ - 4U);
 }
 
@@ -70,11 +60,11 @@ void WatchFlashRing::begin(WatchFlash& flash) {
     for (uint32_t i = 1; i < per_sector_; ++i) {
       const uint32_t slot = best_sector * per_sector_ + i;
       if (!flash.read(slotAddress(slot), record, record_size_) ||
-          readLe32(record) == ERASED) {
+          watchReadLe32(record) == ERASED) {
         break;
       }
-      if (valid(record) && readLe32(record) > last_seq) {
-        last_seq = readLe32(record);
+      if (valid(record) && watchReadLe32(record) > last_seq) {
+        last_seq = watchReadLe32(record);
       }
       last_slot = slot;
     }
@@ -92,29 +82,37 @@ bool WatchFlashRing::append(uint8_t* record) {
   if (flash_ == nullptr) {
     return false;
   }
-  writeLe32(record, next_seq_);
-  writeLe32(record + record_size_ - 4,
+  watchWriteLe32(record, next_seq_);
+  watchWriteLe32(record + record_size_ - 4,
             watchCrc32(record, record_size_ - 4U));
   const uint32_t address = slotAddress(next_slot_);
   flash_->acquire();
   bool ok = true;
+  bool erase_failed = false;
   if (next_slot_ % per_sector_ == 0) {
     // Starting a sector: it may hold the oldest records of a full ring.
     ok = flash_->eraseSector(address);
+    erase_failed = !ok;
     if (ok && records_ >= slots() - per_sector_) {
       records_ -= per_sector_;
     }
   }
   ok = ok && flash_->program(address, record, record_size_);
   flash_->release();
-  if (!ok) {
-    // Skip the slot: a half-written record fails its CRC and is ignored.
-    ++write_failures_;
-  } else {
+  if (ok) {
     ++records_;
     ++next_seq_;
+    next_slot_ = (next_slot_ + 1) % slots();
+  } else {
+    ++write_failures_;
+    if (erase_failed) {
+      // The sector is not clean: leave next_slot_ at its start so the next
+      // append tries the erase again instead of writing onto old data.
+    } else {
+      // Skip the slot: a half-written record fails its CRC and is ignored.
+      next_slot_ = (next_slot_ + 1) % slots();
+    }
   }
-  next_slot_ = (next_slot_ + 1) % slots();
   return ok;
 }
 
@@ -175,12 +173,12 @@ bool WatchFlashRing::next(Cursor& cursor, uint8_t* record) {
     }
     const uint32_t slot = cursor.sector * per_sector_ + cursor.index;
     if (!flash_->read(slotAddress(slot), record, record_size_) ||
-        readLe32(record) == ERASED) {
+        watchReadLe32(record) == ERASED) {
       advance(cursor);  // the rest of this sector is empty
       continue;
     }
     ++cursor.index;
-    const uint32_t seq = readLe32(record);
+    const uint32_t seq = watchReadLe32(record);
     if (valid(record) && seq > cursor.last_seq) {
       cursor.last_seq = seq;
       found = true;
@@ -206,6 +204,18 @@ uint32_t WatchFlashRing::forEach(
   }
   flash_->release();
   return count;
+}
+
+void WatchFlashRing::hold() {
+  if (flash_ != nullptr) {
+    flash_->acquire();
+  }
+}
+
+void WatchFlashRing::unhold() {
+  if (flash_ != nullptr) {
+    flash_->release();
+  }
 }
 
 uint32_t WatchFlashRing::clear() {

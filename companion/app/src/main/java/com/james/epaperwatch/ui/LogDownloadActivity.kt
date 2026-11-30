@@ -11,7 +11,6 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -220,12 +219,6 @@ class LogDownloadActivity : Activity() {
 
         cancelButton.visibility = if (phase == Phase.IDLE) View.GONE else View.VISIBLE
         cancelButton.text = if (busy) "Cancel download" else "Dismiss"
-
-        if (busy) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
     }
 
     private fun setEnabled(button: Button, enabled: Boolean) {

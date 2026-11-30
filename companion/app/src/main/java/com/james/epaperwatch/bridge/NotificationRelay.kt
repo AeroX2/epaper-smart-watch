@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.james.epaperwatch.WatchLinkService
-import com.james.epaperwatch.WatchNotificationListener
 import com.james.epaperwatch.data.Prefs
 import com.james.epaperwatch.link.PowerPolicy
 import com.james.epaperwatch.protocol.Out
@@ -41,6 +40,11 @@ object NotificationRelay {
         var sentAt = 0L
         /** A delayed send of the latest content is scheduled. */
         var flushScheduled = false
+        /**
+         * Dismissed on the watch: it stays on the phone, and is not sent to the watch again
+         * until its content changes.
+         */
+        var hiddenOnWatch = false
     }
 
     private val forwarded = LinkedHashMap<String, Entry>()
@@ -89,7 +93,7 @@ object NotificationRelay {
         if (message == null) {
             if (existing != null) {
                 forwarded.remove(sbn.key)
-                if (send) WatchLinkService.send(Out.notifyClear(existing.id))
+                if (send && !existing.hiddenOnWatch) WatchLinkService.send(Out.notifyClear(existing.id))
             }
             return
         }
@@ -108,6 +112,7 @@ object NotificationRelay {
         // (it is what session-start replays send).
         existing.message = message(existing.id, message, alert = false)
         existing.postTime = sbn.postTime
+        existing.hiddenOnWatch = false // something new to read: show it again
         if (!send) return
         // A re-post that Android itself would alert for (a new message in an existing chat:
         // the app did not set ONLY_ALERT_ONCE) alerts the watch too, and goes out at once.
@@ -158,7 +163,7 @@ object NotificationRelay {
     fun onRemoved(sbn: StatusBarNotification) {
         CallBridge.onRemoved(sbn)
         val entry = forwarded.remove(sbn.key) ?: return
-        WatchLinkService.send(Out.notifyClear(entry.id))
+        if (!entry.hiddenOnWatch) WatchLinkService.send(Out.notifyClear(entry.id))
     }
 
     /** Rebuild state from the currently active notifications without alerting the watch. */
@@ -168,7 +173,7 @@ object NotificationRelay {
         val activeKeys = active.map { it.key }.toSet()
         forwarded.values.filter { it.key !in activeKeys }.forEach {
             forwarded.remove(it.key)
-            WatchLinkService.send(Out.notifyClear(it.id))
+            if (!it.hiddenOnWatch) WatchLinkService.send(Out.notifyClear(it.id))
         }
         CallBridge.retain(activeKeys)
         active.sortedBy { it.postTime }.forEach { onPosted(context, it, send = false, live = false) }
@@ -179,22 +184,26 @@ object NotificationRelay {
         val activeKeys = active.map { it.key }.toSet()
         forwarded.values.filter { it.key !in activeKeys }.forEach {
             forwarded.remove(it.key)
-            WatchLinkService.send(Out.notifyClear(it.id))
+            if (!it.hiddenOnWatch) WatchLinkService.send(Out.notifyClear(it.id))
         }
         active.sortedBy { it.postTime }.forEach { onPosted(context, it, send = true, live = false) }
     }
 
     /** The newest [max] forwarded notifications, newest last, for session start (alert = 0). */
     fun snapshot(max: Int): List<OutMessage> =
-        forwarded.values.sortedBy { it.postTime }.takeLast(max).map {
+        forwarded.values.filter { !it.hiddenOnWatch }.sortedBy { it.postTime }.takeLast(max).map {
             it.sentBody = it.message.body // a pending rate-limited update has nothing left to add
             it.message
         }
 
+    /**
+     * Dismissed on the watch: only the watch forgets it. The phone's notification stays (a
+     * press on the watch is easy to make by accident), and it is not replayed to the watch.
+     */
     fun dismissFromWatch(id: Int) {
         val entry = forwarded.values.firstOrNull { it.id == id } ?: return
-        forwarded.remove(entry.key) // no echo NOTIFY_CLEAR when Android reports the removal
-        WatchNotificationListener.cancel(entry.key)
+        entry.hiddenOnWatch = true
+        entry.flushScheduled = false
     }
 
     // ------------------------------------------------------------------ building

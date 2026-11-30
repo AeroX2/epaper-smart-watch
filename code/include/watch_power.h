@@ -23,7 +23,7 @@ enum class DeepSleepMode : uint8_t {
 // falls back to ordinary Sleep mode (LowPower.idle()).
 enum WatchSleepBlock : uint16_t {
   SLEEP_BLOCK_SETTING = 1U << 0,         // deep sleep switched off
-  SLEEP_BLOCK_WATCHDOG_RESET = 1U << 1,  // this boot followed an IWDG reset
+  SLEEP_BLOCK_WATCHDOG_RESET = 1U << 1,  // no longer set; bit kept for old logs
   SLEEP_BLOCK_STOP_FAULT = 1U << 2,      // last reset hit inside Stop, or a
                                          // wake did not restore the clock
   SLEEP_BLOCK_NO_BACKSTOP = 1U << 3,     // IWDG would not run in Stop / no RTC

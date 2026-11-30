@@ -211,6 +211,7 @@ bool WatchBle::begin(Print& out, bool secure, uint8_t hello_flags) {
   watch_to_phone.writeValue(reinterpret_cast<const uint8_t*>(initial),
                             length);
   battery_level.writeValue(static_cast<uint8_t>(0));
+  last_battery_ = 0xFF;  // the next updateBattery() must write, whatever it is
 
   BLE.setAdvertisingInterval(ADV_INTERVAL_FAST);
   BLE.advertise();
@@ -405,10 +406,6 @@ bool WatchBle::sendf(const char* format, ...) {
 
 uint8_t WatchBle::outboundFree() const {
   return static_cast<uint8_t>(OUTBOUND_CAPACITY - outbound_count_);
-}
-
-bool WatchBle::outboundPending() const {
-  return ready_ && connected_ && outbound_count_ > 0;
 }
 
 bool WatchBle::sendPending() const {

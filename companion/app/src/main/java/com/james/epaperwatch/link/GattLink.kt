@@ -289,10 +289,6 @@ class GattLink(
         }
     }
 
-    /** True while a bond is being created for a secure watch (its HELLO is not ACKed yet). */
-    val isBonding: Boolean
-        get() = gatt?.let { bondStateOf(it) == BluetoothDevice.BOND_BONDING } ?: false
-
     /**
      * The secure watch never accepted our messages (pairing did not complete, or one side has
      * lost the other's key): show the pairing-failed status and retry with a long backoff.

@@ -264,7 +264,12 @@ class LogDownloader(
         } else {
             ""
         }
-        finish(Phase.DONE, "$news. The phone has %,d records of the ${k.title.lowercase()}.$gap".format(total))
+        val replaced = if (restartedFromZero) {
+            " The watch's log had been erased, so the phone's copy was replaced."
+        } else {
+            ""
+        }
+        finish(Phase.DONE, "$news. The phone has %,d records of the ${k.title.lowercase()}.$gap$replaced".format(total))
     }
 
     private fun onError(reason: String) {

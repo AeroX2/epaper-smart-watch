@@ -9,8 +9,6 @@ import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
 import android.text.format.DateUtils
 import android.view.Gravity
@@ -22,7 +20,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import com.james.epaperwatch.R
 import com.james.epaperwatch.WatchLinkService
 import com.james.epaperwatch.WatchNotificationListener
 import com.james.epaperwatch.bridge.CalendarBridge
@@ -33,7 +30,6 @@ import com.james.epaperwatch.data.WatchState
 import com.james.epaperwatch.health.StepSync
 import com.james.epaperwatch.link.GattLink
 import com.james.epaperwatch.pairing.CompanionPairing
-import com.james.epaperwatch.protocol.Out
 import com.james.epaperwatch.protocol.Protocol
 
 /** Watch status, pairing, and every user-facing setting. */
@@ -76,7 +72,6 @@ class MainActivity : Activity() {
     /** Set while render() updates widgets so their listeners don't act. */
     private var rendering = false
     private val stateListener: () -> Unit = { render() }
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -617,7 +612,17 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
         root.addView(accessButton)
-        root.addView(ui.note("Notification access is also what lets the watch see and control media."))
+        root.addView(ui.note(
+            "Notification access is needed for notifications and calls on the watch, for media " +
+                "control, and for stopping or snoozing the phone's alarm from the watch. If Android " +
+                "greys it out as a restricted setting, open this app's App info, then the menu, " +
+                "then Allow restricted settings.",
+        ))
+        root.addView(ui.note(
+            "Alarms: the watch rings for your phone's next alarm; set alarms in the phone's clock " +
+                "app. Stopping or snoozing on either one does the same on the other (the clock " +
+                "app's Dismiss and Snooze buttons are found by their English names).",
+        ))
         forwardSwitch = ui.switchRow("Forward notifications") { _, on ->
             if (rendering) return@switchRow
             prefs.forwardNotifications = on

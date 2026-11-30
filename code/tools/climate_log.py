@@ -2,10 +2,10 @@
 
     python tools/climate_log.py COM27                    # read, save, summarise
     python tools/climate_log.py --csv climate_log.csv    # summarise a saved file
+    python tools/climate_log.py COM27 --room 29.0        # also show offsets
 
 A CSV saved by the companion app (Download watch logs, Save as CSV) has the same
 columns and is read with --csv.
-    python tools/climate_log.py COM27 --room 29.0        # also show offsets
 
 The watch writes one record a minute to external flash (console `*` dumps
 it, `#` twice erases it): the BME280's temperature, humidity and pressure,
@@ -155,7 +155,7 @@ def main() -> int:
         parser.error("give the watch's port, or --csv with a saved log")
 
     with args.csv.open(newline="", encoding="utf-8") as f:
-        rows = [{k: float(v) for k, v in row.items()} for row in csv.DictReader(f)]
+        rows = [{k: float(v or 0) for k, v in row.items() if k} for row in csv.DictReader(f)]
     summarise(rows, args.room)
     return 0
 

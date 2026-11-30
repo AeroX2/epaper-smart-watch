@@ -105,7 +105,14 @@ void WatchLogTransfer::service(Print& out) {
     fail("SUBSCRIBE", out);
     return;
   }
+  ring_->hold();  // one flash wake for the pass, not one per record
+  sendPackets(out);
+  ring_->unhold();
+}
+
+void WatchLogTransfer::sendPackets(Print& out) {
   const uint32_t started = millis();
+  waiting_ = false;
   for (uint8_t i = 0; i < PACKETS_PER_PASS && millis() - started < PASS_MS;
        ++i) {
     if (packet_length_ == 0 && !fillPacket()) {
@@ -114,7 +121,8 @@ void WatchLogTransfer::service(Print& out) {
     }
     const size_t sent = ble_.sendLogPacket(packet_, packet_length_);
     if (sent == 0) {
-      return;  // try again on the next pass
+      waiting_ = true;  // no controller buffer: try again on the next pass
+      return;
     }
     if (sent < packet_length_) {
       fail("MTU", out);  // cut short by the ATT MTU: the stream is broken

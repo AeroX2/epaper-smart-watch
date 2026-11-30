@@ -33,8 +33,8 @@ WatchApplication::WatchApplication()
       display_controller_(display_, ui_, model_, buttons_),
       diagnostics_(i2c_, accelerometer_, environment_, fuel_gauge_, display_,
                    buttons_, display_light_on_),
-      activity_(accelerometer_, diagnostics_, rtc_, ble_, model_, config_),
-      alarm_(rtc_, ble_, ui_, model_),
+      activity_(accelerometer_, diagnostics_, model_, config_),
+      alarm_(rtc_, ui_, model_),
       log_transfer_(ble_, power_log_.ring(), climate_log_.ring()) {}
 
 void WatchApplication::configureGpio() {
@@ -106,7 +106,7 @@ void WatchApplication::printHelp() {
   Serial.println(F("  [/]  previous/next UI screen or item"));
   Serial.println(F("  m/o  UI home/select"));
   Serial.println(F("  j  print the STM32 RTC date/time"));
-  Serial.println(F("  r  start BLE advertising for the phone (up to 10 seconds)"));
+  Serial.println(F("  r  switch Bluetooth on or off (remembered across resets)"));
   Serial.println(F("  q  probe external flash (JEDEC ID), config store, update state"));
   Serial.println(F("  t  play the next notification alert tone (1-5)"));
   Serial.println(F("  n  show the next sample notification pop-up"));
@@ -127,7 +127,7 @@ void WatchApplication::printHelp() {
   Serial.println(F("Actuators only run on explicit v/b commands."));
   Serial.println(F("Pattern tests require x and end in booster-off standby."));
   Serial.println(F("Boot clears the panel and renders the clock automatically."));
-  Serial.println(F("Physical corners: TL=2 next, TR=3 previous, BL=1 home, BR=4 select."));
+  Serial.println(F("Default buttons: TL home, TR previous, BL select, BR next (set in the app)."));
   Serial.println(F("Home twice on the clock face: LED ring on/off."));
 }
 
@@ -212,9 +212,10 @@ uint8_t WatchApplication::sleepBusy() {
 // only has to cover what the loop does on its own clock. WatchPower caps the
 // result (10 s in Stop for the watchdog, 1 s in Sleep mode).
 uint32_t WatchApplication::sleepBudgetMs() {
-  // A log download sends whenever the controller has room.
+  // A log download sends whenever the controller has room; while it has
+  // none, the radio interrupt ends the sleep when a buffer frees.
   if (log_transfer_.active()) {
-    return 1;
+    return log_transfer_.waiting() ? 10 : 1;
   }
   // Debounce, holds, actuator timing and bursts to the phone are polled.
   if (buttons_.needsService() || alarm_.needsFastService() ||
@@ -249,7 +250,9 @@ uint32_t WatchApplication::sleepBudgetMs() {
     consider(remaining(STATUS_INTERVAL_MS, now - last_status_ms_));
   }
   consider(activity_.msUntilNextService(now));
-  if (power_log_.available()) {
+  if (power_log_.available() && ota_.idle()) {
+    // Not during an update: no record is written then, and an overdue
+    // deadline would keep the loop spinning.
     consider(remaining(POWER_LOG_INTERVAL_MS, now - power_log_ms_));
   }
   consider(ble_.msUntilAdvertisingService());
@@ -302,7 +305,6 @@ void WatchApplication::updateUiSensors() {
   // A forced BME280 conversion keeps the MCU awake for about 10 ms. The
   // clock face (redrawn every minute) only shows whole degrees, so measure
   // at most every few minutes.
-  const WatchScreen screen = ui_.screen();
   const uint32_t now = millis();
   if (!model_.environment_valid ||
       now - environment_read_ms_ >= ENVIRONMENT_INTERVAL_MS) {
@@ -332,10 +334,6 @@ bool WatchApplication::readEnvironment() {
     last_environment_ = environment;
     model_.temperature_tenths_c =
         static_cast<int16_t>(lroundf(environment.temperature_c * 10.0f));
-    model_.pressure_hpa =
-        static_cast<uint16_t>(lroundf(environment.pressure_hpa));
-    model_.pressure_pa =
-        static_cast<uint32_t>(lroundf(environment.pressure_hpa * 100.0f));
     model_.humidity_percent =
         environment.has_humidity
             ? static_cast<uint8_t>(constrain(
@@ -531,6 +529,7 @@ void WatchApplication::writeClimateLog() {
   rtc_.updateModel(model_);
   r.local_epoch = model_.time_valid ? model_.local_epoch : 0;
   r.uptime_s = millis() / 1000UL;
+  activity_.pollSteps();  // model_.steps is otherwise up to 10 minutes old
   // The day's count is restored from flash some time after start-up, so
   // the first record only sets the baseline. It restarts at midnight.
   if (!climate_log_steps_set_) {
@@ -1047,6 +1046,7 @@ void WatchApplication::servicePhoneLink() {
     history_sending_ = false;
     log_transfer_.onDisconnect();
     model_.find_phone_active = false;
+    model_.music_state = MusicState::None;
     model_.phone_status_valid = false;
     model_.phone_dnd = false;
     bool redraw = ota_.onDisconnect(Serial);
@@ -1108,19 +1108,27 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       phone_session_ = true;
       history_sending_ = false;
       model_.find_phone_active = false;
-      sendStatus();
+      if (!ota_.transferActive()) {
+        sendStatus();
+      }
       ota_.sendBootReport(Serial);
       model_.camera_state = CameraState::Closed;
       // These apps show the link state.
       return screen == WatchScreen::FindPhone || screen == WatchScreen::Camera;
-    case PhoneUpdateType::Time:
+    case PhoneUpdateType::Time: {
+      // Sent at every session start: only a changed minute or date is worth
+      // an e-paper refresh.
+      const uint32_t shown_minute = model_.local_epoch / 60UL;
+      const bool was_valid = model_.time_valid;
       if (rtc_.setUtc(update.utc, n[0])) {
         rtc_.setTransition(static_cast<uint32_t>(n[2]), n[1]);
         rtc_.updateModel(model_);
         Serial.print(F("BLE time synchronization applied, UTC offset "));
         Serial.println(n[0]);
       }
-      return screen == WatchScreen::Clock;
+      return screen == WatchScreen::Clock &&
+             (!was_valid || model_.local_epoch / 60UL != shown_minute);
+    }
     case PhoneUpdateType::Notify:
       storeNotification(static_cast<uint16_t>(n[0]), update.text_a,
                         update.text_b, update.text_c);
@@ -1212,8 +1220,6 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
     case PhoneUpdateType::Phone: {
       const bool dnd_changed = model_.phone_dnd != (n[2] != 0);
       model_.phone_status_valid = true;
-      model_.phone_battery_percent = static_cast<uint8_t>(n[0]);
-      model_.phone_charging = n[1] != 0;
       model_.phone_dnd = n[2] != 0;
       if (model_.phone_dnd) {
         alarm_.stopCallAlert();
@@ -1299,6 +1305,7 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       if (ota_.transferActive()) {
         return false;
       }
+      activity_.pollSteps();  // today's entry is the live count
       history_sending_ = true;
       history_next_ = 0;
       serviceHistory();
@@ -1934,7 +1941,7 @@ void WatchApplication::loop() {
   const bool charging = power_.usbPowered();
   if (charging != model_.charging) {
     model_.charging = charging;
-    if (phone_session_) {
+    if (phone_session_ && !ota_.transferActive()) {
       sendStatus();  // the app shows Charging / On battery
     }
     if (display_controller_.active() && ui_.screen() == WatchScreen::Clock) {

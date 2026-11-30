@@ -52,7 +52,7 @@ import com.james.epaperwatch.ui.MainActivity
  * the feature bridges, pushes state changes from the bridges to the watch, and hosts the
  * firmware transfer ([OtaManager]) and log downloads ([LogDownloader]).
  *
- * State messages (TIME, SETTINGS, PHONE, NEXT_ALARM, EVENT, BUTTONS, MUSIC) are tracked per
+ * State messages (TIME, SETTINGS, PHONE, NEXT_ALARM, EVENT, SUN, BUTTONS, MUSIC) are tracked per
  * key: a value counts as delivered only when the watch ACKed it, and a value that was dropped
  * (NAK, retries exhausted, queue overflow) is rebuilt from its source and sent again.
  */
@@ -298,8 +298,6 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         media.start()
     }
 
-    fun sendMessage(message: OutMessage) = send(message)
-
     /** Start a firmware transfer; returns null if it started, else the reason it did not. */
     fun startOta(image: FirmwareImage): String? =
         if (LogState.busy) "A log download is running" else ota.start(image)
@@ -331,9 +329,20 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
      */
     override fun setHighPriority(high: Boolean) {
         otaHighPriority = high
+        applyTransferPriority()
+    }
+
+    /**
+     * High while a transfer needs it, else balanced. [onChannelIdle] lowers it to low power
+     * when the last message is acknowledged; if nothing is waiting to be sent, nothing would
+     * call it, so it is run from here.
+     */
+    private fun applyTransferPriority() {
+        val high = otaHighPriority || logHighPriority
         link.requestPriority(
             if (high) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED,
         )
+        if (!high && channel.pendingCount == 0) handler.post(::onChannelIdle)
     }
 
     /**
@@ -361,13 +370,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     /** High connection priority while log data flows (as for a firmware transfer). */
     override fun setLogPriority(high: Boolean) {
         logHighPriority = high
-        link.requestPriority(
-            if (high || otaHighPriority) {
-                BluetoothGatt.CONNECTION_PRIORITY_HIGH
-            } else {
-                BluetoothGatt.CONNECTION_PRIORITY_BALANCED
-            },
-        )
+        applyTransferPriority()
     }
 
     override fun holdLogWakeLock(hold: Boolean) {
@@ -500,7 +503,6 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
             }
             "NAK" -> channel.onNak(m.int(0), m.str(1))
             "HELLO" -> {
-                prefs.watchProto = m.int(0)
                 prefs.firmware = m.str(1)
                 helloFlags = m.int(2)
                 prefs.watchFlags = helloFlags

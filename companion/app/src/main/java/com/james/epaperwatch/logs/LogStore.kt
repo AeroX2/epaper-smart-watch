@@ -3,6 +3,7 @@ package com.james.epaperwatch.logs
 import android.content.Context
 import java.io.BufferedWriter
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.io.RandomAccessFile
@@ -33,9 +34,13 @@ class LogStore(private val dir: File) {
     private fun recordAt(kind: LogKind, index: Int): ByteArray? {
         val f = file(kind)
         if (index < 0 || index >= count(kind)) return null
-        return RandomAccessFile(f, "r").use { raf ->
-            raf.seek(index.toLong() * kind.recordSize)
-            ByteArray(kind.recordSize).also { raf.readFully(it) }
+        return try {
+            RandomAccessFile(f, "r").use { raf ->
+                raf.seek(index.toLong() * kind.recordSize)
+                ByteArray(kind.recordSize).also { raf.readFully(it) }
+            }
+        } catch (e: IOException) {
+            null // unreadable: callers treat it as no record
         }
     }
 

@@ -31,6 +31,8 @@ class WatchLogTransfer {
   // Sends the next packets. Call on every loop pass.
   void service(Print& out);
   bool active() const { return active_; }
+  // The last pass could not send: the controller had no buffer free.
+  bool waiting() const { return waiting_; }
 
  private:
   static constexpr uint8_t HEADER_BYTES = 1;
@@ -43,6 +45,7 @@ class WatchLogTransfer {
 
   // Fills packet_ with the next records; false when there is nothing left.
   bool fillPacket();
+  void sendPackets(Print& out);
   void finish(Print& out);
   void fail(const char* reason, Print& out);
   // Queues final_ (END or ERROR); the transfer stays active until it is.
@@ -53,6 +56,7 @@ class WatchLogTransfer {
   WatchFlashRing& climate_;
 
   bool active_ = false;
+  bool waiting_ = false;
   WatchFlashRing* ring_ = nullptr;
   WatchFlashRing::Cursor cursor_{};
   uint16_t packet_bytes_ = 0;

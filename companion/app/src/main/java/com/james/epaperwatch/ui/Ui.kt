@@ -6,13 +6,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.text.InputType
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
@@ -76,8 +74,12 @@ class Ui(private val context: Context) {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                 action(this)
             }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50))
-                .apply { setMargins(0, dp(4), 0, dp(4)) }
+            // At least 50 dp, taller when a large font size or a second line needs it.
+            minHeight = dp(50)
+            minimumHeight = dp(50)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { setMargins(0, dp(4), 0, dp(4)) }
         }
 
     /** Shows [working] on a disabled, dimmed button; `null` restores [label] and enables it. */
@@ -103,23 +105,6 @@ class Ui(private val context: Context) {
             setTextColor(INK)
             setPadding(0, dp(10), 0, dp(10))
             setOnCheckedChangeListener { view, checked -> onChange(view as Switch, checked) }
-        }
-
-    fun field(label: String, input: EditText): View = column().apply {
-        addView(label(label, 10, MUTED, mono = true))
-        addView(input)
-    }
-
-    fun textInput(value: String, numeric: Boolean = false, decimal: Boolean = false): EditText =
-        EditText(context).apply {
-            setText(value)
-            setTextColor(INK)
-            textSize = 15f
-            setSingleLine(true)
-            if (numeric) {
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or
-                    (if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0)
-            }
         }
 
     /** A two-column "label  value" line. Returns the value view. */

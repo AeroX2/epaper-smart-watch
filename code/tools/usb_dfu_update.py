@@ -87,7 +87,9 @@ def request_dfu(port: str) -> None:
         ) from exc
 
 
-def run_dfu_util(dfu_util: pathlib.Path, *arguments: str) -> subprocess.CompletedProcess:
+def run_dfu_util(
+    dfu_util: pathlib.Path, *arguments: str, timeout: float | None = None
+) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(dfu_util), "-d", f"{DFU_VID}:{DFU_PID}", *arguments],
         stdout=subprocess.PIPE,
@@ -96,13 +98,18 @@ def run_dfu_util(dfu_util: pathlib.Path, *arguments: str) -> subprocess.Complete
         encoding="utf-8",
         errors="replace",
         check=False,
+        timeout=timeout,
     )
 
 
 def wait_for_dfu(dfu_util: pathlib.Path, timeout_seconds: float) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        result = run_dfu_util(dfu_util, "-l")
+        try:
+            # A hung dfu-util must not outlast the caller's timeout.
+            result = run_dfu_util(dfu_util, "-l", timeout=10)
+        except subprocess.TimeoutExpired:
+            continue
         if "Found DFU" in result.stdout:
             print("Resident STM32 DFU connected.")
             return

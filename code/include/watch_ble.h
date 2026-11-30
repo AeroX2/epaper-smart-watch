@@ -114,7 +114,6 @@ class WatchBle {
   bool send(const char* message);
   bool sendf(const char* format, ...) __attribute__((format(printf, 2, 3)));
   uint8_t outboundFree() const;
-  bool outboundPending() const;
   // A queued message could go out right now (connected and subscribed).
   bool sendPending() const;
   // No message queued or half sent.
