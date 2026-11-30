@@ -112,8 +112,8 @@ constexpr float ARC_POWER = 0.45f;
 constexpr float ARC_LEFT = 26;
 constexpr float ARC_RIGHT = 214;
 constexpr int16_t BANK_Y = 195;    // top of the shore band
-constexpr int16_t ROW1_TOP = 200;  // temperature and humidity digits
-constexpr int16_t ROW2_TOP = 218;  // daily step count
+constexpr int16_t ROW1_TOP = 198;  // temperature and humidity digits
+constexpr int16_t ROW2_TOP = 217;  // daily step count
 constexpr int16_t READING_GAP = 8;  // each side of the rule in row 1
 constexpr int16_t TWILIGHT_MINUTES = 30;  // each of four dusk / dawn steps
 
@@ -1223,7 +1223,7 @@ void WatchUi::drawLakeClock(const WatchUiModel& model) {
   } else {
     snprintf(steps_text, sizeof(steps_text), "--");
   }
-  const BitmapFont& figure = WatchAssets::LakeFigure18;
+  const BitmapFont& figure = WatchAssets::LakeFigure20;
   const int16_t digit_height =
       figure.glyphs['0' - figure.first_character].height;
   // Small drawn symbols in front of each reading, as tall as the digits.

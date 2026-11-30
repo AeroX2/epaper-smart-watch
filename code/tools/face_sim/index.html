@@ -155,7 +155,7 @@ Simulator only (the firmware has no equivalent):
 
 F  = fonts: F.Ui16, F.Ui20 (regular), F.Bold22, F.Bold36 (extra bold),
      F.LakeReading18, F.LakeDate20, F.LakeClock62 (Archivo ExtraBold),
-     F.LakeDay14, F.LakeNext16, F.LakeFigure18, F.LakeTime80 (Barlow).
+     F.LakeDay14, F.LakeNext16, F.LakeFigure20, F.LakeTime80 (Barlow).
      Each has .size, .ascent, .descent. ASCII 32..126 only; anything else draws "?".
 Icon = Notifications, Timer, Alarms, Music, Activity, Settings, Bluetooth,
        Phone, Camera.
@@ -522,7 +522,7 @@ const digitRows = font => glyphOf(font, "0")[2];
 const capRows = font => glyphOf(font, "H")[2];
 const digitY = (font, top) => top - (font.ascent + glyphOf(font, "0")[4]);
 const capY = (font, top) => top - (font.ascent + glyphOf(font, "H")[4]);
-const TIME = F.LakeTime80, DATE = F.LakeDay14, EVENT = F.LakeNext16, FIGURE = F.LakeFigure18;
+const TIME = F.LakeTime80, DATE = F.LakeDay14, EVENT = F.LakeNext16, FIGURE = F.LakeFigure20;
 
 // ---- time of day -------------------------------------------------------
 // step: 0 day, 1-2 light dusk/dawn, 3-4 dark dusk/dawn, 5 night.

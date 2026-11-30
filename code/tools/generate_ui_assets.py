@@ -39,7 +39,7 @@ FONT_SPECS = [
     # is an inclusive (first, last) ASCII range.
     ("LakeDay14", "barlow/Barlow-Bold.ttf", 14, 2),
     ("LakeNext16", "barlow/Barlow-SemiBold.ttf", 16),
-    ("LakeFigure18", "barlow/BarlowCondensed-SemiBold.ttf", 18),
+    ("LakeFigure20", "barlow/BarlowCondensed-Bold.ttf", 20),
     # Clock hours and minutes only: '0'-'9'.
     ("LakeTime80", "barlow/BarlowCondensed-Bold.ttf", 80, 0, (48, 57)),
 ]

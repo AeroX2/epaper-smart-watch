@@ -51,7 +51,7 @@ extern const BitmapFont LakeDate20;
 extern const BitmapFont LakeClock62;
 extern const BitmapFont LakeDay14;
 extern const BitmapFont LakeNext16;
-extern const BitmapFont LakeFigure18;
+extern const BitmapFont LakeFigure20;
 extern const BitmapFont LakeTime80;
 
 const BitmapIcon& icon(WatchIcon icon, uint8_t size);
