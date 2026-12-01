@@ -494,7 +494,12 @@ void WatchPower::sleep(uint32_t maximum_ms, bool radio_on, uint8_t busy) {
   const uint32_t rtc_elapsed =
       rtc_elapsed_64 > UINT32_MAX ? UINT32_MAX
                                   : static_cast<uint32_t>(rtc_elapsed_64);
-  if ((SysTick->CTRL & SysTick_CTRL_TICKINT_Msk) == 0) {
+  // After Stop, SysTick's interrupt is already back on: SystemClock_Config()
+  // rebuilt the clocks and HAL_InitTick() re-enabled it (with interrupts
+  // still masked, so no tick was counted). Testing only the bit missed every
+  // Stop, and millis() lost all the time spent in Stop: on battery a 5 s
+  // notification pop-up stayed up for minutes.
+  if (stopped || (SysTick->CTRL & SysTick_CTRL_TICKINT_Msk) == 0) {
     const uint32_t active_tick_elapsed = tick_after - tick_before;
     if (rtc_elapsed > active_tick_elapsed) {
       uwTick += rtc_elapsed - active_tick_elapsed;
