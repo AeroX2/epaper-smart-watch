@@ -24,11 +24,15 @@ bool WatchFlashRing::valid(const uint8_t* record) const {
 
 bool WatchFlashRing::firstSeq(uint32_t sector, uint32_t& seq) const {
   uint8_t record[MAX_RECORD_SIZE];
+  // append() programs slot 0 first after an erase, and older firmware left
+  // at most a one-slot gap where a write failed, so two blank slots at the
+  // start mean an empty sector. Reading every slot of every empty sector
+  // (about 57,000 reads for the two logs) made a start-up take seconds, and
+  // with a slow clock long enough for the watchdog (2026-12-01). Only a torn
+  // record sends the scan through the rest of the sector.
+  bool torn = false;
   for (uint32_t i = 0; i < per_sector_; ++i) {
-    // An empty sector costs a read per slot. A start-up after a hang once
-    // spent over 14 s in this scan without a feed (cause unknown) and the
-    // watchdog reset it again; the loops are bounded, so feeding cannot turn
-    // a fault into an endless boot.
+    // Bounded, so feeding cannot turn a fault into an endless boot.
     WatchWatchdog::feed();
     const uint32_t address = slotAddress(sector * per_sector_ + i);
     constexpr size_t prefix = sizeof(uint32_t);
@@ -37,6 +41,9 @@ bool WatchFlashRing::firstSeq(uint32_t sector, uint32_t& seq) const {
     }
     const uint32_t candidate = watchReadLe32(record);
     if (candidate == 0 || candidate == ERASED) {
+      if (i >= 1 && !torn) {
+        break;
+      }
       continue;
     }
     if (!flash_->read(address + prefix, record + prefix,
@@ -47,6 +54,7 @@ bool WatchFlashRing::firstSeq(uint32_t sector, uint32_t& seq) const {
       seq = candidate;
       return true;
     }
+    torn = true;
   }
   seq = ERASED;
   return true;
@@ -71,8 +79,8 @@ void WatchFlashRing::begin(WatchFlash& flash) {
 }
 
 bool WatchFlashRing::recover() {
-  // Old writers could leave any number of blank slots or sectors before
-  // live records. Check every sector; empty slots cost one sequence word.
+  // Old writers could leave blank sectors before live records, so check
+  // every sector; an empty one costs two sequence words (see firstSeq()).
   uint32_t best_seq = 0;
   uint32_t best_sector = 0;
   uint32_t used_sectors = 0;

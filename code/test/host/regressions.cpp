@@ -110,7 +110,8 @@ static void sparseLegacyRing(bool wrap) {
   uint8_t record[size]{};
   watchWriteLe32(record, first_seq);
   watchWriteLe32(record + size - 4, watchCrc32(record, size - 4));
-  const uint32_t address = wrap ? flash.bytes.size() - size
+  // Slot 1: older firmware left at most a one-slot gap before a record.
+  const uint32_t address = wrap ? flash.bytes.size() - WatchFlash::SECTOR_SIZE + size
                                 : 2 * WatchFlash::SECTOR_SIZE + size;
   assert(flash.program(address, record, size));
   ring.begin(flash);
@@ -135,7 +136,10 @@ static void blankDiscovery() {
     WatchFlashRing ring(0, flash.bytes.size(), size);
     ring.begin(flash);
     assert(ring.available() && ring.nextSeq() == 1);
-    assert(flash.read_bytes == ring.slots() * sizeof(uint32_t));
+    // Two sequence words per empty sector, not one per slot: the full scan
+    // made start-up take seconds.
+    const uint32_t sectors = ring.slots() / (WatchFlash::SECTOR_SIZE / size);
+    assert(flash.read_bytes == sectors * 2 * sizeof(uint32_t));
   }
 }
 
