@@ -205,6 +205,23 @@ void WatchAlarm::snooze(Print& out) {
 
 bool WatchAlarm::stopFromPhone(Print& out) {
   phone_stop_ms_ = millis() | 1U;
+  // The alarm the phone just ended is done with here too, even when the
+  // watch has not rung it yet: one held back behind a ringing timer, or one
+  // the phone rang early (Sleep as Android's smart wake-up rings up to
+  // PHONE_EARLY_S before the alarm time) and that would otherwise ring on
+  // the watch at the set time, long after the 60 s hold.
+  const uint32_t alarm_utc = pending_alarm_utc_ != 0
+      ? pending_alarm_utc_ : model_.next_alarm_utc;
+  pending_alarm_utc_ = 0;
+  if (model_.time_valid && alarm_utc != 0 && alarm_utc != rung_alarm_utc_) {
+    const int64_t ahead = static_cast<int64_t>(alarm_utc) - utcNow();
+    if (ahead <= static_cast<int64_t>(PHONE_EARLY_S) &&
+        -ahead <= static_cast<int64_t>(ALARM_LATE_LIMIT_S)) {
+      rung_alarm_utc_ = alarm_utc;
+      alarm_rung_changed_ = true;
+      out.println(F("Phone alarm ended on the phone; not ringing it here."));
+    }
+  }
   if (!model_.alarm_ringing || model_.timer_ringing) {
     return false;
   }

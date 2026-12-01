@@ -34,6 +34,52 @@ static void alarmOverlap() {
   assert(alarm.takeAlarmRung());
 }
 
+// The phone alarm comes due behind a ringing timer and is stopped on the
+// phone; the timer is dismissed after the 60 s hold. It must not ring.
+static void alarmStoppedBehindTimer() {
+  WatchRtc rtc;
+  WatchUi ui;
+  WatchUiModel model;
+  Print out;
+  WatchAlarm alarm(rtc, ui, model);
+  alarm.begin();
+  model.timer_running = true;
+  model.timer_remaining_seconds = 1;
+  alarm.timerChanged();
+  model.next_alarm_utc = rtc.epoch() + 2;
+  ticks += 1000;
+  alarm.service(out);
+  ticks += 1000;
+  alarm.service(out);
+  assert(model.timer_ringing);
+  assert(!alarm.stopFromPhone(out));
+  ticks += 120000;
+  alarm.service(out);
+  alarm.dismiss(out);
+  ticks += 100;
+  alarm.service(out);
+  assert(!model.alarm_ringing && !model.timer_ringing);
+}
+
+// Sleep as Android's smart wake-up: rung and dismissed on the phone half an
+// hour before the alarm time. The watch must not ring at the alarm time.
+static void alarmEndedEarly() {
+  WatchRtc rtc;
+  WatchUi ui;
+  WatchUiModel model;
+  Print out;
+  WatchAlarm alarm(rtc, ui, model);
+  alarm.begin();
+  ticks += 1000;
+  alarm.service(out);
+  model.next_alarm_utc = rtc.epoch() + 1800;
+  assert(!alarm.stopFromPhone(out));
+  assert(alarm.takeAlarmRung());
+  ticks += 1801000;
+  alarm.service(out);
+  assert(!model.alarm_ringing);
+}
+
 static void notificationSelection() {
   WatchUi ui;
   WatchUiModel model;
@@ -170,6 +216,8 @@ int main(int argc, char** argv) {
   else if (strcmp(argv[1], "sparse") == 0) sparseLegacyRing(false);
   else if (strcmp(argv[1], "wrap") == 0) sparseLegacyRing(true);
   else if (strcmp(argv[1], "alarm") == 0) alarmOverlap();
+  else if (strcmp(argv[1], "alarm_stopped") == 0) alarmStoppedBehindTimer();
+  else if (strcmp(argv[1], "alarm_early") == 0) alarmEndedEarly();
   else if (strcmp(argv[1], "notifications") == 0) notificationSelection();
   else if (strcmp(argv[1], "blank") == 0) blankDiscovery();
   else if (strcmp(argv[1], "errors") == 0) recoveryErrors();

@@ -97,6 +97,9 @@ class WatchAlarm {
   uint32_t rung_alarm_utc_ = 0;
   bool alarm_rung_changed_ = false;
   static constexpr uint32_t PHONE_STOP_HOLD_MS = 60000;
+  // How early a phone alarm can ring before its alarm time (Sleep as
+  // Android's smart wake-up window goes up to 90 minutes).
+  static constexpr uint32_t PHONE_EARLY_S = 90UL * 60UL;
   uint32_t phone_stop_ms_ = 0;  // last ALARM_STOP, 0 = none
   uint32_t next_clock_service_at_ = 0;
   // UTC, so a time zone or daylight-saving change during a snooze does not
