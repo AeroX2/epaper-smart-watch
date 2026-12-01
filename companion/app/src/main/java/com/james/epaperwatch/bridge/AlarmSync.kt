@@ -50,7 +50,12 @@ object AlarmSync {
     }
 
     fun onPosted(ownPackage: String, sbn: StatusBarNotification) {
-        if (!isRingingAlarm(ownPackage, sbn)) return
+        if (!isRingingAlarm(ownPackage, sbn)) {
+            // Some alarm apps (Sleep as Android) keep the notification and turn it into
+            // something else once the alarm is dismissed, so it is never removed.
+            if (sbn.key in ringing) onRemoved(sbn)
+            return
+        }
         if (ringing.add(sbn.key)) endedByWatch.remove(sbn.key)
         val action = pending ?: return
         if (SystemClock.elapsedRealtime() - pendingAt > PENDING_MS) {
@@ -126,7 +131,10 @@ object AlarmSync {
     private fun isRingingAlarm(ownPackage: String, sbn: StatusBarNotification): Boolean {
         val n = sbn.notification ?: return false
         return sbn.packageName != ownPackage &&
-            n.category == Notification.CATEGORY_ALARM &&
+            (n.category == Notification.CATEGORY_ALARM || sbn.packageName in ALARM_APPS) &&
             n.fullScreenIntent != null
     }
+
+    /** Alarm apps whose ringing notification may not be marked as an alarm. */
+    private val ALARM_APPS = setOf("com.urbandroid.sleep")
 }
