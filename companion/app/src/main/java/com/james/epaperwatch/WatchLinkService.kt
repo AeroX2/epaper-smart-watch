@@ -514,11 +514,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
                 helloFlags = m.int(2)
                 prefs.watchFlags = helloFlags
                 if (m.int(0) != Protocol.VERSION) {
-                    sessionActive = false
-                    channel.stop()
+                    // Keep the link and the session: a firmware update over Bluetooth is how
+                    // an older watch gets compatible again, and its control messages use the
+                    // channel. Only the periodic syncing stops.
                     alarms.cancel(ALARM_TICK)
                     alarms.cancel(ALARM_CALENDAR)
-                    link.stopIncompatible()
                     setState(WatchState.Link.INCOMPATIBLE, "Watch speaks protocol v${m.str(0)}")
                 } else {
                     // Before the session exists this is the unsolicited HELLO of a secure
