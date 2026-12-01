@@ -210,8 +210,13 @@ bool WatchBle::begin(Print& out, bool secure, uint8_t hello_flags) {
   }
   watch_to_phone.writeValue(reinterpret_cast<const uint8_t*>(initial),
                             length);
-  battery_level.writeValue(static_cast<uint8_t>(0));
+  // The phone reads this within seconds of connecting, usually before the
+  // next battery reading: a placeholder 0 stayed on its lock screen until the
+  // percentage next changed.
+  battery_level.writeValue(
+      static_cast<uint8_t>(known_battery_ <= 100 ? known_battery_ : 0));
   last_battery_ = 0xFF;  // the next updateBattery() must write, whatever it is
+  battery_sent_on_link_ = false;
 
   BLE.setAdvertisingInterval(ADV_INTERVAL_FAST);
   BLE.advertise();
@@ -522,7 +527,11 @@ uint32_t WatchBle::msUntilAdvertisingService() const {
 }
 
 void WatchBle::updateBattery(uint8_t percent) {
-  if (!ready_ || busy_ || percent == last_battery_) {
+  known_battery_ = percent;
+  // A secure link refuses the write until it is encrypted, and the phone may
+  // have read the value before then: send it once more on every connection.
+  const bool resend = connected_ && !battery_sent_on_link_;
+  if (!ready_ || busy_ || (percent == last_battery_ && !resend)) {
     return;
   }
   if (connected_ &&
@@ -534,6 +543,7 @@ void WatchBle::updateBattery(uint8_t percent) {
   busy_ = false;
   if (written != 0 || !connected_) {
     last_battery_ = percent;
+    battery_sent_on_link_ = connected_;
   }
 }
 
@@ -852,6 +862,7 @@ void WatchBle::clearOutbound() {
 
 void WatchBle::handleDisconnect() {
   clearOutbound();
+  battery_sent_on_link_ = false;
   inbound_head_ = 0;
   inbound_count_ = 0;
   last_seq_ = 0;

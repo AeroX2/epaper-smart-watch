@@ -601,6 +601,7 @@ bool WatchApplication::startBluetooth() {
   WatchPower::selectRadioWakeClock();
   // The secure-link setting is sampled here: it takes effect when the radio
   // starts, which is why changing it restarts a running radio.
+  readBattery();  // so the first Battery Level the phone reads is real
   const bool started_ok =
       ble_.begin(Serial, model_.secure_link, helloFlags());
   WatchWatchdog::feed();

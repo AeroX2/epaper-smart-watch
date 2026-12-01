@@ -144,6 +144,8 @@ class WatchBle {
   uint32_t msUntilAdvertisingService() const;
   bool advertisingFast() const { return adv_fast_; }
 
+  // Battery Level (0x180F) value. Kept while the radio is off so begin()
+  // starts with it, and sent once more on each connection once it is usable.
   void updateBattery(uint8_t percent);
 
   bool ready() const;
@@ -203,6 +205,8 @@ class WatchBle {
   OtaDataHandler ota_handler_ = nullptr;
   bool disconnected_event_ = false;
   uint8_t last_battery_ = 0xFF;
+  uint8_t known_battery_ = 0xFF;  // last reading, 0xFF = none yet
+  bool battery_sent_on_link_ = false;
   uint16_t last_seq_ = 0;  // 0 = no accepted message since HELLO/connect
 
   PhoneUpdate inbound_[INBOUND_CAPACITY]{};
