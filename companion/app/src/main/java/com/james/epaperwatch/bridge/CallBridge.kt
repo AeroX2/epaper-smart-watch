@@ -64,12 +64,6 @@ object CallBridge {
         if (key !in activeKeys) end()
     }
 
-    /** Listener disconnected: drop any tracked ringing notification. */
-    fun clear() {
-        ringing = null
-        caller = ""
-    }
-
     /** Re-announce a call that is still ringing when a session (re)starts. */
     fun sessionMessage(): OutMessage? = if (ringing != null) Out.callRing(caller) else null
 

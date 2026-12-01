@@ -10,7 +10,6 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.james.epaperwatch.bridge.AlarmSync
-import com.james.epaperwatch.bridge.CallBridge
 import com.james.epaperwatch.bridge.NotificationRelay
 
 /** Feeds posted/removed notifications into [NotificationRelay] and enables media sessions access. */
@@ -26,7 +25,8 @@ class WatchNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         instance = null
-        CallBridge.clear()
+        // A ringing call stays tracked: on rebind NotificationRelay.seed() ends it on the
+        // watch (CallBridge.retain) if its notification went away meanwhile.
         requestRebind(ComponentName(this, WatchNotificationListener::class.java))
     }
 
