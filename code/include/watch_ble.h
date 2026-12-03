@@ -131,9 +131,11 @@ class WatchBle {
   // Power policy helpers. rxPending(): the controller has delivered events
   // that poll() has not drained yet. transportBusy(): an outgoing ACL packet
   // has not been taken by CPU2 yet. Both only read flags, so they are safe
-  // with interrupts disabled.
+  // with interrupts disabled. transportAcks(): how many ACL packets CPU2 has
+  // taken; it moves on while packets still flow.
   bool rxPending() const;
   bool transportBusy() const;
+  uint32_t transportAcks() const;
 
   // Advertising interval policy: fast (100 ms) for ADV_FAST_WINDOW_MS after
   // the radio starts or a phone disconnects, about 1 s otherwise. Call from

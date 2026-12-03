@@ -639,9 +639,17 @@ void WatchApplication::restoreBluetooth() {
 // If the radio core stops taking packets, every send gives up after 250 ms
 // (patched library) and the link is dead. Restart Bluetooth rather than
 // leave it like that.
+//
+// "A packet is in flight" is not enough: during a burst of sends one is in
+// flight on every pass although each is taken at once. Restarting then cut
+// a healthy link a few seconds into the sync after each connection. So the
+// same packet has to be in flight the whole time: no acknowledgement since
+// the timer started.
 void WatchApplication::serviceBleTransport() {
-  if (!ble_.transportBusy()) {
+  const uint32_t acks = ble_.transportAcks();
+  if (!ble_.transportBusy() || acks != ble_stuck_acks_) {
     ble_stuck_since_ms_ = 0;
+    ble_stuck_acks_ = acks;
     return;
   }
   const uint32_t now = millis();

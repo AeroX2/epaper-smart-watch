@@ -23,6 +23,8 @@ extern volatile uint16_t _read_index;
 extern volatile uint16_t _write_index;
 extern volatile bool data_overflow;
 extern volatile bool acl_data_on;
+// Added by tools/patch_libraries.py: ACL packets taken by CPU2 so far.
+extern volatile uint32_t acl_data_acks;
 
 namespace {
 
@@ -449,6 +451,10 @@ bool WatchBle::rxPending() const {
 
 bool WatchBle::transportBusy() const {
   return ready_ && acl_data_on;
+}
+
+uint32_t WatchBle::transportAcks() const {
+  return acl_data_acks;
 }
 
 void WatchBle::applyAdvertising(bool fast) {

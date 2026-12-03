@@ -43,21 +43,23 @@
    phone retries or drops the link. aclWaitTimeouts() counts the drops.
 
 6. Lost "packet taken" acknowledgement. The transport sets acl_data_on only
-   after it has handed an ACL packet to the radio core. When the core takes
-   the packet before that line runs (an interrupt on this side is enough of a
-   delay), its acknowledgement clears the flag first and the transport then
-   sets it for good: every later send waits 250 ms and is dropped, the
-   application sees a radio core that "stopped taking packets" and restarts
-   Bluetooth after 5 s, and the phone loses the link to a supervision
-   timeout (phone log and watch console, 2026-12-03: one such restart a few
-   seconds into most connections). The flag is now set before the hand-over.
+   after it has handed an ACL packet to the radio core. If the core takes
+   the packet before that line runs (an interrupt on this side is enough of
+   a delay), its acknowledgement clears the flag first and the transport
+   then sets it for good, so every later send waits 250 ms and is dropped.
+   Found by reading, not seen on the watch: it was not the cause of the
+   drops of 2026-12-03 (see 8). The flag is now set before the hand-over.
 
 7. Stale packet count after a radio restart. Fix 3 resets the count of
    uncompleted ACL packets on a disconnect event, but BLE.end() resets the
    controller without one, so a restart with packets outstanding left the
-   count behind. With it at the limit the watch answered nothing on the next
-   connection (no MTU reply; the phone gave up after 30 s). HCIClass::end()
-   now clears it.
+   count behind. HCIClass::end() now clears it.
+
+8. No way to tell a stuck packet from a busy link. acl_data_on only says a
+   packet is in flight at this instant; during a long burst of sends it reads
+   true on every look although each packet is taken at once. The transport
+   now counts acknowledgements (acl_data_acks), so the application can see
+   whether the radio core is still taking packets.
 
 The library lives in .pio/libdeps (not in git), so the fixes are applied there
 before each build. It is idempotent and fails the build if the library text
@@ -142,6 +144,19 @@ EDITS = {
          "  for (unsigned long start = millis(); (millis() - start) < 250;) {\n"
          "    /* Wait for 250 ms max - if not return an error */\n"
          "    if (!acl_data_on) {", 1),
+        # See 8. in the docstring.
+        ("volatile bool acl_data_on; /* true : sending ACL data in progress, false : send is possible */\n",
+         "volatile bool acl_data_on; /* true : sending ACL data in progress, false : send is possible */\n"
+         "volatile uint32_t acl_data_acks; /* patch_libraries.py: packets taken by CPU2 */\n", 1),
+        ("   * - a local pool of buffer to store packets received from the stack\n"
+         "   */\n"
+         "  __disable_irq();\n"
+         "  acl_data_on = false;\n",
+         "   * - a local pool of buffer to store packets received from the stack\n"
+         "   */\n"
+         "  __disable_irq();\n"
+         "  ++acl_data_acks;\n"
+         "  acl_data_on = false;\n", 1),
         # See 6. in the docstring.
         ("        TL_BLE_SendAclData(NULL, 0); // unused parameters for now\n"
          "        __disable_irq();\n"
