@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs the firmware host tests before a commit that touches code/.
+# Turn it on once per clone:  git config core.hooksPath .githooks
+# Skip it for one commit with:  git commit --no-verify
+set -eu
+root=$(git rev-parse --show-toplevel)
+if git diff --cached --quiet -- code; then
+  exit 0
+fi
+if ! sh "$root/code/test/host/run.sh"; then
+  echo "pre-commit: firmware host tests failed; commit stopped." >&2
+  exit 1
+fi

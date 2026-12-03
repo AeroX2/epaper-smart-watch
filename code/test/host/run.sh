@@ -9,4 +9,6 @@ trap 'rm -rf "$tmp"' EXIT
 for test in ring legacy sparse wrap blank alarm notifications errors; do
   "$tmp/regressions" "$test" || failed=1
 done
+# Scenario tests: the whole application on the host simulator.
+sh test/host/sim/run.sh || failed=1
 exit "${failed:-0}"
