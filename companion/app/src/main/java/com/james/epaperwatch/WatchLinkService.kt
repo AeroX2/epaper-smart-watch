@@ -462,6 +462,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     }
 
     override fun onDisconnected() {
+        if (sessionActive) Log.i(TAG, "Session with the watch ended: link down")
         sessionActive = false
         secureSeenAt = 0L
         helloFlags = 0
@@ -581,6 +582,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     private fun startSession() {
         sessionActive = true
+        Log.i(TAG, "Session with the watch started")
         link.markHealthy()
         setState(WatchState.Link.CONNECTED, "Connected")
         sendSessionState()
@@ -690,7 +692,10 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     /** Non-state messages: sent once, dropped if there is no session or a transfer runs. */
     private fun send(message: OutMessage) {
-        if (!sessionActive) return
+        if (!sessionActive) {
+            Log.i(TAG, "No session with the watch; not sending ${message.type}")
+            return
+        }
         if (ota.blocksTraffic) {
             Log.i(TAG, "Firmware transfer running; not sending ${message.type}")
             return
@@ -922,7 +927,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
         /** Send to the watch if a session is active; otherwise dropped (session start resyncs). */
         fun send(message: OutMessage) {
-            val service = instance ?: return
+            val service = instance
+            if (service == null) {
+                Log.i(TAG, "Link service not running; not sending ${message.type}")
+                return
+            }
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 service.send(message)
             } else {
