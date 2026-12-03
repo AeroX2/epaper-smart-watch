@@ -5,6 +5,27 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+/**
+ * Short hash of the checked-out commit, with "-dirty" when tracked files of
+ * the app differ from it; "unknown" without git.
+ */
+fun gitCommit(): String {
+    fun git(vararg args: String): String? = try {
+        val process = ProcessBuilder("git", *args)
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        if (process.waitFor() == 0) output else null
+    } catch (e: java.io.IOException) {
+        null
+    }
+    val commit = git("rev-parse", "--short=7", "HEAD")?.takeIf { it.isNotEmpty() }
+        ?: return "unknown"
+    val dirty = git("status", "--porcelain", "--untracked-files=no", "--", ".")
+    return if (dirty.isNullOrEmpty()) commit else "$commit-dirty"
+}
+
 android {
     namespace = "com.james.epaperwatch"
     compileSdk = 34
@@ -15,7 +36,10 @@ android {
         targetSdk = 34
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 3
-        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.3.0"
+        // A tagged CI release is named after its tag; every other build after
+        // the git commit it was built from.
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+            ?: gitCommit()
     }
 
     // Release signing key. CI passes it in environment variables (from the

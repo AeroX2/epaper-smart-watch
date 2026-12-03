@@ -6,6 +6,7 @@
 
 #include "board_pins.h"
 #include "stm32wbxx_hal.h"
+#include "watch_version.h"
 
 namespace {
 
@@ -74,6 +75,8 @@ void WatchApplication::configureGpio() {
 void WatchApplication::printBanner() {
   Serial.println();
   Serial.println(F("E-paper Smart Watch - interactive firmware prototype"));
+  Serial.print(F("Firmware version (git commit): "));
+  Serial.println(F(WATCH_FIRMWARE_VERSION));
   Serial.println(F("ET011TJ1 reset and LED boost default to off"));
   Serial.print(F("MCU device/revision: 0x"));
   Serial.print(HAL_GetDEVID(), HEX);

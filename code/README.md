@@ -500,8 +500,9 @@ the contract shared with the Android companion; this section only summarises the
 
 The custom service is `7BD10000-6B10-4A21-9D6A-3A56B35C1000`; the standard Battery Service is
 also exposed. Messages are printable ASCII with `|`-separated fields; any other byte received is
-replaced with `?`. The firmware version reported in the `HELLO` reply is `WATCH_FIRMWARE_VERSION`
-in `include/watch_version.h`.
+replaced with `?`. The firmware version reported in the `HELLO` reply (and on the console banner) is the
+short git commit hash the image was built from, with `-dirty` appended when the firmware tree had
+uncommitted changes. `tools/git_version.py` generates it before each build.
 
 `WatchBle` (`watch_ble.cpp`) does all framing without heap allocation:
 
