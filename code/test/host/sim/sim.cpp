@@ -36,6 +36,8 @@ int pin_level[PIN_COUNT];
 std::string console;
 std::deque<uint8_t> console_in;
 uint32_t frames_shown = 0;
+uint8_t panel[PANEL_STRIDE * 240];
+std::function<void()> on_refresh_tick;
 uint32_t steps = 0;
 uint16_t accel_interrupt_status = 0;
 float battery_percent = 80.0f;
@@ -71,6 +73,26 @@ uint64_t take_at_us = 0;
 std::string flight_data;
 SimCharacteristic* flight_characteristic = nullptr;
 
+uint64_t air_event_us = 0;     // connection event being filled
+unsigned air_event_used = 0;
+
+// When a packet taken now goes over the air: the next connection event
+// that still has room.
+uint64_t nextAirSlotUs() {
+  const uint64_t interval = radio.connection_interval_us;
+  uint64_t event = (now_us / interval + 1) * interval;
+  if (event < air_event_us) event = air_event_us;
+  if (event == air_event_us && air_event_used >= radio.packets_per_event) {
+    event += interval;
+  }
+  if (event != air_event_us) {
+    air_event_us = event;
+    air_event_used = 0;
+  }
+  ++air_event_used;
+  return event;
+}
+
 std::vector<std::shared_ptr<SimCharacteristic>>& characteristics() {
   static std::vector<std::shared_ptr<SimCharacteristic>> list;
   return list;
@@ -95,6 +117,8 @@ void schedule(Event event) {
 }
 
 void clearTransport() {
+  air_event_us = 0;
+  air_event_used = 0;
   air.clear();
   fifo.clear();
   pending_packets = 0;
@@ -200,7 +224,7 @@ void serviceRadio() {
   if (acl_data_on && !radio.cpu2_stalled && now_us >= take_at_us) {
     acl_data_on = false;
     acl_data_acks = acl_data_acks + 1;
-    schedule({Event::AclDone, now_us + radio.air_delay_us, flight_data,
+    schedule({Event::AclDone, nextAirSlotUs(), flight_data,
               flight_characteristic});
   }
   while (!air.empty() && air.front().at_us <= now_us) {
@@ -304,6 +328,8 @@ void resetAll() {
   console.clear();
   console_in.clear();
   frames_shown = 0;
+  memset(panel, 0, sizeof(panel));
+  on_refresh_tick = nullptr;
   steps = 0;
   accel_interrupt_status = 0;
   battery_percent = 80.0f;
@@ -335,22 +361,33 @@ void resetAll() {
 using namespace sim;
 
 BLECharacteristic::BLECharacteristic(const char* uuid, unsigned properties,
-                                     int)
+                                     int value_size)
     : state_(std::make_shared<SimCharacteristic>()) {
   state_->uuid = uuid;
   state_->properties = properties;
+  state_->value_size = value_size;
   characteristics().push_back(state_);
 }
 
-// As BLELocalCharacteristic::writeValue(): the value is stored; without a
-// subscriber nothing is sent and the call still succeeds; with one, the
-// result is the number of peers notified (0 when none is connected).
+// As BLELocalCharacteristic::writeValue() and ATTClass::handleNotify() of
+// STM32duinoBLE 1.5.0: the value is stored; without a subscriber nothing is
+// sent and the result is the stored length; with one, the notification is
+// cut to the ATT MTU minus 3 and the result is the length sent (0 when no
+// peer is connected).
 int BLECharacteristic::writeValue(const uint8_t* data, int length) {
+  if (state_->value_size > 0 && length > state_->value_size) {
+    length = state_->value_size;
+  }
   state_->value.assign(data, data + length);
   if ((state_->properties & BLENotify) == 0 || !state_->subscribed) {
-    return 1;
+    return length;
   }
-  return sendAcl(state_.get(), data, length);
+  if (!radio.begun || !radio.connected) {
+    return 0;
+  }
+  length = std::min(length, static_cast<int>(radio.mtu) - 3);
+  sendAcl(state_.get(), data, length);
+  return radio.connected ? length : 0;
 }
 
 int BLELocalDevice::begin() {

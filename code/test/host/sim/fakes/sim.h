@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,11 @@ extern std::deque<uint8_t> console_in; // bytes "typed" by the test
 
 // ---- Display -------------------------------------------------------------
 extern uint32_t frames_shown;          // panel refreshes that drove pixels
+constexpr size_t PANEL_STRIDE = 30;    // 240 pixels a row, 1 = black
+extern uint8_t panel[PANEL_STRIDE * 240];  // what the panel shows now
+// Called every 10 ms of a panel refresh, if set: lets a test make something
+// happen while the main loop is inside a refresh.
+extern std::function<void()> on_refresh_tick;
 
 // ---- Sensors -------------------------------------------------------------
 extern uint32_t steps;                 // BMA400 step counter
@@ -74,8 +80,13 @@ extern uint32_t watchdog_bites;
 struct Radio {
   // Controller configuration.
   uint32_t take_delay_us = 2000;   // CPU2 takes an ACL packet after this long
-  uint32_t air_delay_us = 7500;    // ... and the phone acknowledges it after
+  // ... and it goes out at a connection event: at most this many packets
+  // an event, an event every interval (39 units of 1.25 ms, the Pixel's
+  // first interval). Its controller buffer is free again from then.
+  uint32_t connection_interval_us = 48750;
+  uint8_t packets_per_event = 4;
   uint8_t acl_buffers = 8;         // controller ACL buffer count
+  uint16_t mtu = 185;              // ATT MTU the phone negotiated
   bool cpu2_stalled = false;       // CPU2 stops taking packets
   bool subscribe_logs = false;     // the phone also subscribes to log data
 

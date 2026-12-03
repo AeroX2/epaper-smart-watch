@@ -75,38 +75,111 @@ struct Watch {
   }
 
   // Phone connects and completes the HELLO exchange and the time sync.
-  void connectPhone() {
+  // The seq numbers start again at 1, as the app's do.
+  void connectPhone() { connectPhoneAt(SYNC_UTC); }
+
+  // ... with the phone's clock at this UTC time (offset +11 h).
+  void connectPhoneAt(uint32_t utc) {
     if (!sim::phoneConnect()) {
       fail("phone could not connect (radio not advertising)");
     }
+    next_seq = 1;
     phoneSend("HELLO|2");
-    phoneSend("TIME|1796256000|39600|0|0");  // 2026-12-03 00:00 UTC, +11 h
+    phoneSend("TIME|" + std::to_string(utc) + "|39600|0|0");
     run(300);
   }
 
-  // One protocol message from the phone, with the next sequence number.
-  void phoneSend(const std::string& body) {
-    sim::phoneWrite(std::to_string(next_seq++) + "|" + body);
-    run(20);
+  // 2026-12-03 00:00:00 UTC, offset +11 h: 11:00 local.
+  static constexpr uint32_t SYNC_UTC = 1796256000;
+  static constexpr const char* TIME_MESSAGE = "TIME|1796256000|39600|0|0";
+
+  // The watch's idea of UTC now.
+  uint32_t utcNow() {
+    return static_cast<uint32_t>(app->rtc_.epoch() - app->rtc_.utcOffset());
   }
 
-  // A full press and release of the button with this role
-  // (0 home, 1 next, 2 previous, 3 select).
-  void press(uint8_t role) {
+  // One protocol message from the phone, sent as the app does: stop and
+  // wait for the ACK or NAK, resend the same seq after 1500 ms, three
+  // retries. Returns the reply ("ACK|7", "NAK|7|PARSE") or "" if none came.
+  std::string phoneSend(const std::string& body) {
+    const std::string seq = std::to_string(next_seq++);
+    if (next_seq == 0) next_seq = 1;
+    const size_t before = sim::phoneMessages().size();
+    std::string reply;
+    for (int attempt = 0; attempt < 4 && reply.empty(); ++attempt) {
+      sim::phoneWrite(seq + "|" + body);
+      runUntil(
+          [&] {
+            const std::vector<std::string> messages = sim::phoneMessages();
+            for (size_t index = before; index < messages.size(); ++index) {
+              const std::string& message = messages[index];
+              if (message == "ACK|" + seq ||
+                  message.rfind("NAK|" + seq + "|", 0) == 0) {
+                reply = message;
+                return true;
+              }
+            }
+            return false;
+          },
+          1500);
+    }
+    return reply;
+  }
+
+  // Number of messages the phone has received that start with this text.
+  static size_t phoneGot(const std::string& start) {
+    size_t count = 0;
+    for (const std::string& message : sim::phoneMessages()) {
+      if (message.rfind(start, 0) == 0) ++count;
+    }
+    return count;
+  }
+
+  // A full press and release of the button in this corner
+  // (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right).
+  void pressCorner(uint8_t corner) {
     // Corner order of WatchButtons: BUTTON_4, BUTTON_3, BUTTON_1, BUTTON_2.
     static const uint32_t pins[4] = {PB4, PC12, PC10, PC2};
-    for (uint8_t index = 0; index < 4; ++index) {
-      if (app->buttons_.layout()[index] != role) continue;
-      sim::pin_level[pins[index]] = LOW;
-      sim::isr_button();
-      run(80);
-      sim::pin_level[pins[index]] = HIGH;
-      sim::isr_button();
-      run(80);
-      return;
+    sim::pin_level[pins[corner]] = LOW;
+    sim::isr_button();
+    run(80);
+    sim::pin_level[pins[corner]] = HIGH;
+    sim::isr_button();
+    run(80);
+  }
+
+  // ... of the button with this role (0 home, 1 next, 2 previous,
+  // 3 select) in the current layout.
+  void press(uint8_t role) {
+    for (uint8_t corner = 0; corner < 4; ++corner) {
+      if (app->buttons_.layout()[corner] == role) {
+        pressCorner(corner);
+        return;
+      }
     }
     fail("no button has that role");
   }
+  static constexpr uint8_t HOME = 0;
+  static constexpr uint8_t NEXT = 1;
+  static constexpr uint8_t PREVIOUS = 2;
+  static constexpr uint8_t SELECT = 3;
+
+  // From the clock face: launcher, along to the app, and into it.
+  void openApp(WatchScreen screen) {
+    if (app->ui_.screen() != WatchScreen::Clock) {
+      fail("openApp() starts from the clock face");
+    }
+    press(SELECT);
+    for (int steps = 0; app->ui_.screen() != screen; ++steps) {
+      if (steps > 10) fail("app not found in the launcher");
+      press(NEXT);
+    }
+    press(SELECT);
+    if (!app->ui_.isInside()) fail("the app did not open");
+  }
+
+  // What is on the panel: the view code of WatchUi::view().
+  uint16_t view() const { return app->ui_.view(app->model_); }
 
   // Lines printed on the console since the last call.
   std::string takeConsole() {

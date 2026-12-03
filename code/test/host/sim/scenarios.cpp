@@ -1,29 +1,10 @@
-// Scenario tests: the real application loop on the simulator.
+// Scenario tests: the Bluetooth link, sleep and screen timeouts.
 
-#include "harness.h"
+#include "scenario.h"
 
-#include <cstdio>
-#include <cstring>
+using scenario::restarted;
 
 namespace {
-
-int failures = 0;
-const char* current = "";
-
-#define CHECK(condition)                                                  \
-  do {                                                                    \
-    if (!(condition)) {                                                   \
-      std::fprintf(stderr, "  FAIL %s: %s (line %d, t=%llu ms)\n", current, \
-                   #condition, __LINE__,                                  \
-                   static_cast<unsigned long long>(sim::now_us / 1000));  \
-      ++failures;                                                         \
-      return;                                                             \
-    }                                                                     \
-  } while (0)
-
-bool restarted() {
-  return sim::console.find("restarting Bluetooth") != std::string::npos;
-}
 
 // The firmware boots to the clock face with Bluetooth advertising, and the
 // phone gets its HELLO answered.
@@ -47,8 +28,16 @@ void bootAndConnect() {
 // packet is in flight on every loop pass, though the radio core takes each
 // one at once. The stall detector took that for a stall and restarted
 // Bluetooth 5 s into the burst, dropping a healthy link.
-void sendBurstKeepsTheLink() {
+// fast_link: a 7.5 ms connection interval, where the controller never runs
+// out of buffers and a packet is waiting for the radio core on nearly every
+// pass of the main loop. That is what the detector used to mistake for a
+// stall. On the default (slow) link the watch mostly waits for a buffer.
+void sendBurstKeepsTheLink(bool fast_link) {
   Watch watch;
+  if (fast_link) {
+    sim::radio.connection_interval_us = 7500;
+    sim::radio.packets_per_event = 6;
+  }
   watch.connectPhone();
   const size_t received_before = sim::phoneMessages().size();
   // Keep the outbound queue full, as a log or history sync does.
@@ -75,8 +64,18 @@ void sendBurstKeepsTheLink() {
   CHECK(!restarted());
   CHECK(sim::radio.begins == 1);
   // It was one unbroken burst, far longer than the detector's 5 s.
-  CHECK(longest_gap_us < 50000);
-  CHECK(sim::phoneMessages().size() - received_before > 500);
+  CHECK(longest_gap_us < (fast_link ? 50000u : 100000u));
+  const std::vector<std::string> received = sim::phoneMessages();
+  CHECK(received.size() - received_before > (fast_link ? 500u : 150u));
+  // Every one arrived whole and in one piece (each is sent in fragments).
+  size_t intact = 0;
+  for (size_t index = received_before; index < received.size(); ++index) {
+    if (received[index] ==
+        "HISTORY|20261203|12345|a long message, sent in fragments") {
+      ++intact;
+    }
+  }
+  CHECK(intact + 5 >= received.size() - received_before);
   CHECK(sim::radio.connected);
   CHECK(watch.app->ble_.connected());
   CHECK(sim::radio.dropped == 0);
@@ -99,7 +98,6 @@ void radioStallRestartsBluetooth() {
   // Once the radio core answers again the phone can come back.
   sim::radio.cpu2_stalled = false;
   watch.run(500);
-  watch.next_seq = 1;
   watch.connectPhone();
   CHECK(watch.app->ble_.connected());
   CHECK(watch.app->phone_session_);
@@ -171,7 +169,6 @@ void disconnectMidBurst() {
   CHECK(!restarted());
   CHECK(sim::radio.advertising);
   sim::radio.notifications.clear();
-  watch.next_seq = 1;
   watch.connectPhone();
   CHECK(watch.app->phone_session_);
   bool hello = false;
@@ -205,43 +202,24 @@ void idleWatchSleeps() {
   }
 }
 
-struct Scenario {
-  const char* name;
-  void (*run)();
-};
-
-const Scenario SCENARIOS[] = {
-    {"boot-and-connect", bootAndConnect},
-    {"send-burst-keeps-the-link", sendBurstKeepsTheLink},
-    {"radio-stall-restarts-bluetooth", radioStallRestartsBluetooth},
-    {"notification-peek", notificationPeekDefaultSleep},
-    {"notification-peek-deep-sleep", notificationPeekDeepSleep},
-    {"screen-timeout", screenTimeout},
-    {"disconnect-mid-burst", disconnectMidBurst},
-    {"idle-watch-sleeps", idleWatchSleeps},
-};
+SCENARIO(runBootAndConnect, "boot-and-connect") { bootAndConnect(); }
+SCENARIO(runSendBurst, "send-burst-keeps-the-link") {
+  sendBurstKeepsTheLink(false);
+}
+SCENARIO(runSendBurstFast, "send-burst-keeps-the-link-fast-link") {
+  sendBurstKeepsTheLink(true);
+}
+SCENARIO(runRadioStall, "radio-stall-restarts-bluetooth") {
+  radioStallRestartsBluetooth();
+}
+SCENARIO(runPeek, "notification-peek") { notificationPeekDefaultSleep(); }
+SCENARIO(runPeekDeepSleep, "notification-peek-deep-sleep") {
+  notificationPeekDeepSleep();
+}
+SCENARIO(runScreenTimeout, "screen-timeout") { screenTimeout(); }
+SCENARIO(runDisconnectMidBurst, "disconnect-mid-burst") {
+  disconnectMidBurst();
+}
+SCENARIO(runIdleWatchSleeps, "idle-watch-sleeps") { idleWatchSleeps(); }
 
 }  // namespace
-
-int main(int argc, char** argv) {
-  // Fault injection, to show that a test notices: see fakes/sim.h.
-  const char* fault = std::getenv("SIM_FAULT");
-  const bool stop_loses_millis =
-      fault != nullptr && std::strcmp(fault, "stop-loses-millis") == 0;
-  for (const Scenario& scenario : SCENARIOS) {
-    if (argc > 1 && std::strcmp(argv[1], scenario.name) != 0) continue;
-    current = scenario.name;
-    const int before = failures;
-    sim::fault_stop_loses_millis = stop_loses_millis;
-    scenario.run();
-    if (sim::watchdog_bites != 0 && failures == before) {
-      std::fprintf(stderr, "  FAIL %s: the watchdog would have reset the "
-                           "watch (%u times)\n",
-                   scenario.name, static_cast<unsigned>(sim::watchdog_bites));
-      ++failures;
-    }
-    std::printf("%s %s\n", failures == before ? "ok  " : "FAIL",
-                scenario.name);
-  }
-  return failures == 0 ? 0 : 1;
-}

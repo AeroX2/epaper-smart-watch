@@ -30,6 +30,7 @@ using BLECharacteristicEventHandler = void (*)(BLEDevice,
 struct SimCharacteristic {
   std::string uuid;
   unsigned properties = 0;
+  int value_size = 0;
   std::vector<uint8_t> value;
   bool subscribed = false;
   BLECharacteristicEventHandler written = nullptr;
