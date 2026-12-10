@@ -10,6 +10,7 @@ import android.util.Log
 import com.james.epaperwatch.WatchLinkService
 import com.james.epaperwatch.data.Prefs
 import com.james.epaperwatch.link.PowerPolicy
+import com.james.epaperwatch.logs.SendLog
 import com.james.epaperwatch.protocol.Out
 import com.james.epaperwatch.protocol.OutMessage
 
@@ -85,6 +86,7 @@ object NotificationRelay {
     }
 
     private fun post(context: Context, sbn: StatusBarNotification, send: Boolean, live: Boolean) {
+        SendLog.init(context)
         if (CallBridge.onPosted(context, sbn)) return
         val message = build(context, sbn)
         val existing = forwarded[sbn.key]
@@ -103,6 +105,7 @@ object NotificationRelay {
             if (!send) return
             // Alert only for a genuinely new arrival: the first time this key is forwarded.
             markSent(entry)
+            noteForwarded(sbn, id, if (live) "new, alert" else "new, silent")
             WatchLinkService.send(if (live) message(id, message, alert = true) else entry.message)
             return
         }
@@ -123,6 +126,7 @@ object NotificationRelay {
         ) {
             existing.flushScheduled = false
             markSent(existing)
+            noteForwarded(sbn, existing.id, "update, alert")
             WatchLinkService.send(message(existing.id, message, alert = true))
             return
         }
@@ -135,11 +139,16 @@ object NotificationRelay {
         }
         if (wait == 0L) {
             markSent(existing)
+            noteForwarded(sbn, existing.id, "update, silent")
             WatchLinkService.send(existing.message)
         } else if (!existing.flushScheduled) {
             existing.flushScheduled = true
+            noteForwarded(sbn, existing.id, "update, silent, held back $wait ms")
             val key = sbn.key
             handler.postDelayed({ flush(key) }, wait)
+            // The delay counts uptime: asleep (Doze), the update would wait for the phone's
+            // next wake-up and the watch would keep showing the old text.
+            WatchLinkService.holdAwake(wait)
         }
     }
 
@@ -151,6 +160,16 @@ object NotificationRelay {
         if (entry.message.body == entry.sentBody) return
         markSent(entry)
         WatchLinkService.send(entry.message)
+    }
+
+    /**
+     * One line in the phone's send log for a notification handed to the link: the app, the
+     * id the NOTIFY carries, and how long after its post time this app saw it (a long time
+     * means Android itself delivered it late). Never the title or the text.
+     */
+    private fun noteForwarded(sbn: StatusBarNotification, id: Int, what: String) {
+        val age = System.currentTimeMillis() - sbn.postTime
+        SendLog.add("Notification from ${sbn.packageName}, seen $age ms after its post: id $id, $what")
     }
 
     private fun markSent(entry: Entry) {

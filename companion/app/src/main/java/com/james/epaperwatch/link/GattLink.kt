@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import com.james.epaperwatch.logs.SendLog
 import com.james.epaperwatch.protocol.Protocol
 import java.util.ArrayDeque
 
@@ -52,6 +53,8 @@ class GattLink(
     /** Arm / cancel a Doze-safe alarm that ends in [onWake] (for long reconnect delays). */
     private val scheduleWake: (delayMs: Long) -> Unit = {},
     private val cancelWake: () -> Unit = {},
+    /** Keep the CPU awake for a short `Handler` delay (a reconnect too soon for an alarm). */
+    private val holdAwake: (delayMs: Long) -> Unit = {},
 ) {
     interface Listener {
         fun onLinkStatus(status: Status, detail: String)
@@ -405,11 +408,16 @@ class GattLink(
         handler.postDelayed(reconnect, delay)
         reconnectPending = true
         reconnectAt = SystemClock.elapsedRealtime() + delay
+        SendLog.add("Reconnect in $delay ms")
         // Handler delays stand still in deep sleep, and until the reconnect runs there is no
-        // pending auto-connect at all: back a long wait with an alarm.
+        // pending auto-connect at all: back a long wait with an alarm, and stay awake for a
+        // short one (alarms are too coarse for it, and in Doze the phone would otherwise
+        // sleep straight after the disconnect and not look for the watch again).
         if (delay >= WAKE_ASSIST_MS) {
             wakeArmed = true
             scheduleWake(delay)
+        } else {
+            holdAwake(delay)
         }
     }
 
@@ -579,6 +587,7 @@ class GattLink(
 
     private fun onDisconnected(status: Int) {
         Log.i(TAG, "Disconnected (status $status)")
+        SendLog.add("Bluetooth disconnected (status $status)")
         val wasBonded = gatt?.let { bondStateOf(it) == BluetoothDevice.BOND_BONDED } ?: false
         val wasConnected = connected
         val stable = PowerPolicy.isStableSession(sessionAgeMs())
@@ -767,6 +776,7 @@ class GattLink(
                 // The stack may still be busy with this write, and a late callback could be
                 // taken for the next operation's: the link is dead, start over.
                 Log.w(TAG, "GATT ${op.kind} timed out; restarting the link")
+                SendLog.add("GATT ${op.kind} timed out; restarting the link")
                 if (dropConnection("the watch stopped responding")) {
                     setStatus(Status.WAITING, "Watch stopped responding, reconnecting")
                 }

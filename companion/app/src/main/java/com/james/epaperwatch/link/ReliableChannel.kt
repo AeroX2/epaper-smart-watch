@@ -1,7 +1,9 @@
 package com.james.epaperwatch.link
 
 import android.os.Handler
+import android.os.SystemClock
 import android.util.Log
+import com.james.epaperwatch.logs.SendLog
 import com.james.epaperwatch.protocol.OutMessage
 import com.james.epaperwatch.protocol.Protocol
 import java.util.ArrayDeque
@@ -40,7 +42,9 @@ class ReliableChannel(
         var seq = 0
         var retries = 0
         var bytes: ByteArray = ByteArray(0)
-        var firstSentNanos = 0L
+        /** Elapsed-realtime clock, which also counts the time the phone was asleep. */
+        val queuedAt = SystemClock.elapsedRealtime()
+        var firstSentAt = 0L
     }
 
     private val queue = ArrayDeque<Pending>()
@@ -71,7 +75,7 @@ class ReliableChannel(
         dropped += queue
         queue.clear()
         if (dropped.isNotEmpty()) {
-            Log.i(TAG, "Link lost with ${dropped.size} unsent: ${dropped.joinToString { it.message.type }}")
+            note("Link lost with ${dropped.size} unsent: ${dropped.joinToString { it.message.type }}")
         }
         dropped.forEach { it.result?.onResult(Outcome.CANCELLED, null) }
     }
@@ -104,7 +108,7 @@ class ReliableChannel(
             }
         }
         if (queue.size >= MAX_QUEUE) {
-            Log.w(TAG, "Queue full, dropping ${queue.peekFirst()?.message?.type}")
+            note("Queue full, dropping ${queue.peekFirst()?.message?.type}")
             queue.pollFirst()?.result?.onResult(Outcome.CANCELLED, REASON_OVERFLOW)
         }
         queue.addLast(Pending(message, result))
@@ -123,7 +127,7 @@ class ReliableChannel(
         val p = inflight ?: return
         if (p.seq != seq) return
         consecutiveTimeouts = 0 // the watch is answering
-        Log.w(TAG, "NAK $reason for ${p.message.type}")
+        note("NAK $reason for ${p.message.type} seq ${p.seq}")
         if (reason == "FULL") {
             handler.removeCallbacks(ackTimeout)
             retry(p, Protocol.FULL_BACKOFF_MS, "FULL")
@@ -146,8 +150,10 @@ class ReliableChannel(
         val current = p.message.refresh?.invoke() ?: p.message
         p.bytes = current.encode(p.seq)
         // Types and timings only, never the text: the log is readable over adb.
-        if (p.retries == 0) p.firstSentNanos = System.nanoTime()
-        Log.i(TAG, "Sending ${p.message.type} seq ${p.seq}, attempt ${p.retries + 1}")
+        if (p.retries == 0) p.firstSentAt = SystemClock.elapsedRealtime()
+        val sending = "Sending ${p.message.type} seq ${p.seq}, attempt ${p.retries + 1}"
+        // The file gets the outcome line of every message; of the attempts only the resends.
+        if (p.retries == 0) Log.i(TAG, sending) else note(sending)
         writer(p.bytes) { ok ->
             if (inflight !== p) return@writer // already ACKed (ACK may beat the write response)
             if (ok) {
@@ -163,7 +169,7 @@ class ReliableChannel(
         if (inflight !== p) return
         p.retries++
         if (p.retries > Protocol.MAX_RETRIES) {
-            Log.w(TAG, "Dropping ${p.message.type} after ${Protocol.MAX_RETRIES} retries ($why)")
+            note("Dropping ${p.message.type} seq ${p.seq} after ${Protocol.MAX_RETRIES} retries ($why)")
             finish(p, if (why == "FULL") Outcome.NAKED else Outcome.TIMED_OUT, why)
             return
         }
@@ -175,20 +181,31 @@ class ReliableChannel(
         handler.removeCallbacks(ackTimeout)
         handler.removeCallbacks(resend)
         inflight = null
-        val tookMs = (System.nanoTime() - p.firstSentNanos) / 1_000_000
-        Log.i(TAG, "${p.message.type} seq ${p.seq}: $outcome${reason?.let { " ($it)" } ?: ""} after $tookMs ms")
+        val tookMs = SystemClock.elapsedRealtime() - p.firstSentAt
+        val waitedMs = p.firstSentAt - p.queuedAt
+        note(
+            "${p.message.type} seq ${p.seq}: $outcome${reason?.let { " ($it)" } ?: ""} after $tookMs ms" +
+                (if (p.retries > 0) ", ${p.retries + 1} attempts" else "") +
+                (if (waitedMs >= QUEUE_WAIT_NOTE_MS) ", queued $waitedMs ms before" else ""),
+        )
         p.result?.onResult(outcome, reason)
         if (outcome == Outcome.TIMED_OUT && active) {
             consecutiveTimeouts++
             if (consecutiveTimeouts >= UNRESPONSIVE_DROPS) {
                 consecutiveTimeouts = 0
-                Log.w(TAG, "$UNRESPONSIVE_DROPS messages in a row timed out")
+                note("$UNRESPONSIVE_DROPS messages in a row timed out")
                 onUnresponsive()
                 return
             }
         }
         pump()
         if (active && inflight == null && queue.isEmpty()) onIdle()
+    }
+
+    /** To logcat and to the phone's send log ([SendLog]). */
+    private fun note(text: String) {
+        Log.i(TAG, text)
+        SendLog.add(text)
     }
 
     private fun allocateSeq(): Int {
@@ -201,6 +218,8 @@ class ReliableChannel(
         private const val TAG = "ReliableChannel"
         private const val MAX_QUEUE = 64
         private const val WRITE_RETRY_MS = 250L
+        /** A wait in the queue shorter than this is not worth a mention in the log. */
+        private const val QUEUE_WAIT_NOTE_MS = 100L
         const val UNRESPONSIVE_DROPS = 3
         const val REASON_SUPERSEDED = "superseded"
         const val REASON_OVERFLOW = "overflow"

@@ -7,8 +7,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothGatt
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -34,6 +36,7 @@ import com.james.epaperwatch.link.PowerPolicy
 import com.james.epaperwatch.link.ReliableChannel
 import com.james.epaperwatch.link.WakeAlarms
 import com.james.epaperwatch.logs.LogDownloader
+import com.james.epaperwatch.logs.SendLog
 import com.james.epaperwatch.logs.LogKind
 import com.james.epaperwatch.logs.LogState
 import com.james.epaperwatch.logs.LogStore
@@ -110,16 +113,29 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     private var otaWakeLock: PowerManager.WakeLock? = null
     private var logWakeLock: PowerManager.WakeLock? = null
     private var workWakeLock: PowerManager.WakeLock? = null
+    private var timerWakeLock: PowerManager.WakeLock? = null
+
+    /** Last status text and Doze state written to the send log (each change once). */
+    private var lastLoggedDetail: String? = null
+    private var lastDozeState: String? = null
+    private val dozeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = logDozeState()
+    }
+    /** Until when [timerWakeLock] is held, on the elapsed-realtime clock. */
+    private var timerHeldUntil = 0L
 
     // ------------------------------------------------------------------ lifecycle
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        SendLog.init(this)
         createChannel()
         if (!goForeground()) return
         instance = this
         initialized = true
+        SendLog.add("Link service started, app ${appVersion()}")
+        registerDozeLogging()
 
         val power = getSystemService(PowerManager::class.java)
         otaWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:ota")
@@ -127,6 +143,8 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         workWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:work")
             ?.apply { setReferenceCounted(false) }
         logWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:logs")
+            ?.apply { setReferenceCounted(false) }
+        timerWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:timer")
             ?.apply { setReferenceCounted(false) }
 
         alarms = WakeAlarms(
@@ -136,8 +154,9 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
             this, handler, this,
             scheduleWake = { delay -> alarms.schedule(ALARM_RECONNECT, delay) },
             cancelWake = { alarms.cancel(ALARM_RECONNECT) },
+            holdAwake = ::holdAwakeFor,
         )
-        channel = ReliableChannel(handler, ::onWatchUnresponsive, ::onChannelIdle) { bytes, done ->
+        channel =ReliableChannel(handler, ::onWatchUnresponsive, ::onChannelIdle) { bytes, done ->
             link.write(bytes, done)
         }
         ota = OtaManager(handler, this)
@@ -187,6 +206,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         }
         CameraRemote.sender = null
         AlarmSync.sender = null
+        SendLog.add("Link service stopped")
+        try {
+            unregisterReceiver(dozeReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
         ota.shutdown()
         logs.shutdown()
         handler.removeCallbacksAndMessages(null)
@@ -201,6 +225,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         releaseWakeLock(otaWakeLock)
         releaseWakeLock(logWakeLock)
         releaseWakeLock(workWakeLock)
+        releaseWakeLock(timerWakeLock)
         WatchState.update(
             if (prefs.isPaired) WatchState.Link.WAITING else WatchState.Link.NOT_PAIRED,
             if (prefs.isPaired) "Link service stopped" else WatchState.Link.NOT_PAIRED.label,
@@ -462,7 +487,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     }
 
     override fun onDisconnected() {
-        if (sessionActive) Log.i(TAG, "Session with the watch ended: link down")
+        if (sessionActive) note("Session with the watch ended: link down")
         sessionActive = false
         secureSeenAt = 0L
         helloFlags = 0
@@ -483,7 +508,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     private fun onWatchUnresponsive() {
         handler.post {
             if (!sessionActive) return@post
-            Log.w(TAG, "Watch stopped acknowledging; restarting the link")
+            note("Watch stopped acknowledging; restarting the link")
             setState(WatchState.Link.CONNECTING, "Watch stopped responding, reconnecting")
             // Ends the session (onDisconnected) and reconnects with backoff, or gives up.
             link.restart("the watch stopped responding")
@@ -582,7 +607,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     private fun startSession() {
         sessionActive = true
-        Log.i(TAG, "Session with the watch started")
+        note("Session with the watch started, firmware ${prefs.firmware}")
         link.markHealthy()
         setState(WatchState.Link.CONNECTED, "Connected")
         sendSessionState()
@@ -695,6 +720,61 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         }
     }
 
+    /**
+     * Keeps the CPU awake for a short `Handler` delay that must run on time: a reconnect
+     * backoff, a rate-limited notification update, a state resend. Such delays count uptime,
+     * which stands still while the phone sleeps, so without this they run at the next
+     * unrelated wake-up, in Doze many minutes later. Only extends the hold, never shortens
+     * it; it ends by itself. For delays of at most [SHORT_TIMER_MS] (longer ones use
+     * [WakeAlarms] or can wait).
+     */
+    private fun holdAwakeFor(delayMs: Long) {
+        val lock = timerWakeLock ?: return
+        val hold = delayMs + TIMER_SLACK_MS
+        val now = SystemClock.elapsedRealtime()
+        if (now + hold <= timerHeldUntil) return
+        try {
+            lock.acquire(hold) // not reference counted: replaces the earlier timeout
+            timerHeldUntil = now + hold
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Wake lock", e)
+        }
+    }
+
+    /** To logcat and to the phone's send log ([SendLog]). */
+    private fun note(text: String) {
+        Log.i(TAG, text)
+        SendLog.add(text)
+    }
+
+    /**
+     * Doze going on and off, in the send log: whether a late message was sent while the phone
+     * was dozing is the first thing to know about it.
+     */
+    private fun registerDozeLogging() {
+        val filter = IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            filter.addAction(PowerManager.ACTION_DEVICE_LIGHT_IDLE_MODE_CHANGED)
+            registerReceiver(dozeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(dozeReceiver, filter)
+        }
+        logDozeState()
+    }
+
+    private fun logDozeState() {
+        val power = getSystemService(PowerManager::class.java) ?: return
+        val state = when {
+            power.isDeviceIdleMode -> "full"
+            Build.VERSION.SDK_INT >= 33 && power.isDeviceLightIdleMode -> "light"
+            else -> "off"
+        }
+        if (state == lastDozeState) return
+        lastDozeState = state
+        SendLog.add("Doze: $state")
+    }
+
     /** Let the CPU sleep again once the BLE writes are finished. */
     private fun releaseWorkLockIfIdle() {
         if (channel.pendingCount == 0 && !calendar.loading) releaseWakeLock(workWakeLock)
@@ -703,11 +783,11 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     /** Non-state messages: sent once, dropped if there is no session or a transfer runs. */
     private fun send(message: OutMessage) {
         if (!sessionActive) {
-            Log.i(TAG, "No session with the watch; not sending ${message.type}")
+            note("No session with the watch; not sending ${message.type}")
             return
         }
         if (ota.blocksTraffic) {
-            Log.i(TAG, "Firmware transfer running; not sending ${message.type}")
+            note("Firmware transfer running; not sending ${message.type}")
             return
         }
         holdWorkLock()
@@ -780,6 +860,9 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         // sent the same state every few seconds for ever.
         handler.removeCallbacks(retryDirty)
         handler.postDelayed(retryDirty, stateRetryMs)
+        // The first resends run on time also in Doze; once backed off they can wait for the
+        // phone to wake.
+        if (stateRetryMs <= SHORT_TIMER_MS) holdAwakeFor(stateRetryMs)
         stateRetryMs = PowerPolicy.nextBackoff(stateRetryMs, PowerPolicy.STATE_RETRY_MAX_MS)
     }
 
@@ -818,6 +901,10 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     // ------------------------------------------------------------------ foreground notification
 
     private fun setState(state: WatchState.Link, detail: String) {
+        if (detail != lastLoggedDetail) {
+            lastLoggedDetail = detail
+            SendLog.add("Link: $detail")
+        }
         WatchState.update(state, detail)
         // After stopForeground()/onDestroy a notify() would leave a stuck ongoing notification.
         if (stopping) return
@@ -881,6 +968,10 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         private const val MAX_HARD_FAILURES = 3
         /** Upper bound for the work wake lock; normally released within a few seconds. */
         private const val WORK_WAKE_MS = 30_000L
+        /** Longest `Handler` delay that is kept awake for; see [holdAwakeFor]. */
+        private const val SHORT_TIMER_MS = 30_000L
+        /** Time for the delayed work itself to start (it then takes the work lock). */
+        private const val TIMER_SLACK_MS = 1_000L
         /** How long a secure watch may ignore our HELLO while the bond is created. */
         private const val PAIRING_WINDOW_MS = 35_000L
         private const val ALARM_TICK = "tick"
@@ -937,11 +1028,21 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
             instance?.shutdown() ?: context.stopService(Intent(context, WatchLinkService::class.java))
         }
 
+        /**
+         * Keep the phone awake for a `Handler` delay of [delayMs] that ends in a [send] (main
+         * thread only). Nothing to do without a session: the send would be dropped anyway.
+         */
+        fun holdAwake(delayMs: Long) {
+            val service = instance ?: return
+            if (service.sessionActive && delayMs <= SHORT_TIMER_MS) service.holdAwakeFor(delayMs)
+        }
+
         /** Send to the watch if a session is active; otherwise dropped (session start resyncs). */
         fun send(message: OutMessage) {
             val service = instance
             if (service == null) {
                 Log.i(TAG, "Link service not running; not sending ${message.type}")
+                SendLog.add("Link service not running; not sending ${message.type}")
                 return
             }
             if (Looper.myLooper() == Looper.getMainLooper()) {

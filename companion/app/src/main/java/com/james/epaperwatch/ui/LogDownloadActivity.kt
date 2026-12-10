@@ -18,10 +18,12 @@ import android.widget.Toast
 import com.james.epaperwatch.R
 import com.james.epaperwatch.WatchLinkService
 import com.james.epaperwatch.data.WatchState
+import com.james.epaperwatch.logs.EventLog
 import com.james.epaperwatch.logs.LogKind
 import com.james.epaperwatch.logs.LogState
 import com.james.epaperwatch.logs.LogState.Phase
 import com.james.epaperwatch.logs.LogStore
+import com.james.epaperwatch.logs.SendLog
 import com.james.epaperwatch.ota.OtaState
 import com.james.epaperwatch.protocol.Protocol
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +41,8 @@ import java.util.TimeZone
  * "Watch logs": download the watch's power and climate logs over Bluetooth and save them as
  * CSV. The download runs in [WatchLinkService] and this screen only renders [LogState], so it
  * survives rotation and the screen turning off.
+ *
+ * Also saves the phone's own send log ([SendLog]) as a text file.
  */
 class LogDownloadActivity : Activity() {
     private lateinit var ui: Ui
@@ -62,6 +66,12 @@ class LogDownloadActivity : Activity() {
     private var exportingKind: LogKind? = null
     private var activeDialog: AlertDialog? = null
 
+    private lateinit var sendLog: EventLog
+    private lateinit var sendHeld: TextView
+    private lateinit var sendSave: Button
+    private lateinit var sendDelete: Button
+    private var exportingSendLog = false
+
     private class Row(
         val held: TextView,
         val covers: TextView,
@@ -78,6 +88,7 @@ class LogDownloadActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = Ui(this)
         store = LogStore(this)
+        sendLog = SendLog.store(this)
         saving = savedInstanceState?.getString(STATE_SAVING)?.let { LogKind.fromWire(it) }
         setContentView(build())
     }
@@ -116,6 +127,9 @@ class LogDownloadActivity : Activity() {
         val uri = data?.data
         if (requestCode == REQ_SAVE && resultCode == RESULT_OK && kind != null && uri != null) {
             writeCsv(kind, uri)
+        }
+        if (requestCode == REQ_SAVE_SEND_LOG && resultCode == RESULT_OK && uri != null) {
+            writeSendLog(uri)
         }
         saving = null
     }
@@ -199,6 +213,61 @@ class LogDownloadActivity : Activity() {
             .show()
     }
 
+    private fun pickSendLogTarget() {
+        if (exportingSendLog) return
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TITLE, "phone-send-log-$stamp.txt")
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_SAVE_SEND_LOG)
+        } catch (e: Exception) {
+            toast("No file picker available")
+        }
+    }
+
+    private fun writeSendLog(uri: Uri) {
+        val app = applicationContext
+        val main = Handler(Looper.getMainLooper())
+        exportingSendLog = true
+        render()
+        Thread {
+            val message = try {
+                val bytes = app.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    SendLog.store(app).writeTo(out)
+                }
+                if (bytes == null) "Could not open the file" else "Saved %,d kB".format((bytes + 1023) / 1024)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not write the send log", e)
+                "Could not save: ${e.message ?: e.javaClass.simpleName}"
+            }
+            main.post {
+                Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                if (!isDestroyed && !isFinishing) {
+                    exportingSendLog = false
+                    render()
+                }
+            }
+        }.start()
+    }
+
+    private fun confirmDeleteSendLog() {
+        activeDialog?.dismiss()
+        activeDialog = AlertDialog.Builder(this)
+            .setTitle("Delete the phone log?")
+            .setMessage("Removes the record of what this phone sent to the watch. It starts again at once.")
+            .setPositiveButton("Delete") { _, _ ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { sendLog.clear() }
+                    render()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun cancelOrDismiss() {
         WatchLinkService.instance?.cancelLogDownload() ?: LogState.dismiss()
         render()
@@ -243,6 +312,12 @@ class LogDownloadActivity : Activity() {
             row.save.text = if (exportingThis) "Saving…" else "Save as CSV…"
             ui.setEnabled(row.delete, canEdit)
         }
+
+        val sendBytes = sendLog.sizeBytes()
+        sendHeld.text = if (sendBytes == 0L) "None" else "%,d kB".format((sendBytes + 1023) / 1024)
+        ui.setEnabled(sendSave, sendBytes > 0 && !exportingSendLog)
+        sendSave.text = if (exportingSendLog) "Saving…" else "Save phone log…"
+        ui.setEnabled(sendDelete, sendBytes > 0 && !exportingSendLog)
 
         val showProgress = phase == Phase.REQUESTING || phase == Phase.RECEIVING
         progressBar.visibility = if (showProgress) View.VISIBLE else View.GONE
@@ -339,6 +414,19 @@ class LogDownloadActivity : Activity() {
         addRow(this, LogKind.POWER, "Sleep, wakes, display and radio use")
         addRow(this, LogKind.CLIMATE, "Temperature, humidity and movement")
 
+        addView(ui.section("PHONE LOG", "What this phone sent to the watch, and when"))
+        addView(ui.note(
+            "Every message with its outcome and timing, connection changes, Doze, and which " +
+                "app each forwarded notification came from (never its text). The newest few " +
+                "days are kept.",
+        ))
+        val sendDetails = ui.column()
+        sendHeld = ui.keyValue(sendDetails, "On this phone")
+        addView(sendDetails)
+        sendSave = ui.button("Save phone log…", primary = false) { pickSendLogTarget() }
+        sendDelete = ui.button("Delete phone log", primary = false) { confirmDeleteSendLog() }
+        addView(ui.row(sendSave, sendDelete))
+
         progressBar = ProgressBar(this@LogDownloadActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -377,6 +465,7 @@ class LogDownloadActivity : Activity() {
     private companion object {
         const val TAG = "LogDownload"
         const val REQ_SAVE = 1
+        const val REQ_SAVE_SEND_LOG = 2
         const val STATE_SAVING = "saving"
     }
 }
