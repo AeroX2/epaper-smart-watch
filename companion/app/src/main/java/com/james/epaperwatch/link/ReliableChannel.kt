@@ -40,6 +40,7 @@ class ReliableChannel(
         var seq = 0
         var retries = 0
         var bytes: ByteArray = ByteArray(0)
+        var firstSentNanos = 0L
     }
 
     private val queue = ArrayDeque<Pending>()
@@ -69,6 +70,9 @@ class ReliableChannel(
         inflight = null
         dropped += queue
         queue.clear()
+        if (dropped.isNotEmpty()) {
+            Log.i(TAG, "Link lost with ${dropped.size} unsent: ${dropped.joinToString { it.message.type }}")
+        }
         dropped.forEach { it.result?.onResult(Outcome.CANCELLED, null) }
     }
 
@@ -141,6 +145,9 @@ class ReliableChannel(
         // Built now, not when it was queued: a retried or delayed TIME must not be stale.
         val current = p.message.refresh?.invoke() ?: p.message
         p.bytes = current.encode(p.seq)
+        // Types and timings only, never the text: the log is readable over adb.
+        if (p.retries == 0) p.firstSentNanos = System.nanoTime()
+        Log.i(TAG, "Sending ${p.message.type} seq ${p.seq}, attempt ${p.retries + 1}")
         writer(p.bytes) { ok ->
             if (inflight !== p) return@writer // already ACKed (ACK may beat the write response)
             if (ok) {
@@ -168,6 +175,8 @@ class ReliableChannel(
         handler.removeCallbacks(ackTimeout)
         handler.removeCallbacks(resend)
         inflight = null
+        val tookMs = (System.nanoTime() - p.firstSentNanos) / 1_000_000
+        Log.i(TAG, "${p.message.type} seq ${p.seq}: $outcome${reason?.let { " ($it)" } ?: ""} after $tookMs ms")
         p.result?.onResult(outcome, reason)
         if (outcome == Outcome.TIMED_OUT && active) {
             consecutiveTimeouts++

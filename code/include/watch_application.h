@@ -222,6 +222,7 @@ class WatchApplication {
   uint16_t clock_repairs_ = 0;
   // CPU2 has not taken an outgoing packet since this time (0 = it has).
   uint32_t ble_stuck_since_ms_ = 0;
+  uint32_t ble_stuck_acks_ = 0;
   static constexpr uint32_t BLE_STUCK_RESTART_MS = 5000;
   bool render_pending_ = false;
   // A different screen or overlay gets a full refresh (WatchUi::view).

@@ -42,6 +42,25 @@
    sendAclPkt()). The wait now gives up after 2 s and drops the packet; the
    phone retries or drops the link. aclWaitTimeouts() counts the drops.
 
+6. Lost "packet taken" acknowledgement. The transport sets acl_data_on only
+   after it has handed an ACL packet to the radio core. If the core takes
+   the packet before that line runs (an interrupt on this side is enough of
+   a delay), its acknowledgement clears the flag first and the transport
+   then sets it for good, so every later send waits 250 ms and is dropped.
+   Found by reading, not seen on the watch: it was not the cause of the
+   drops of 2026-12-03 (see 8). The flag is now set before the hand-over.
+
+7. Stale packet count after a radio restart. Fix 3 resets the count of
+   uncompleted ACL packets on a disconnect event, but BLE.end() resets the
+   controller without one, so a restart with packets outstanding left the
+   count behind. HCIClass::end() now clears it.
+
+8. No way to tell a stuck packet from a busy link. acl_data_on only says a
+   packet is in flight at this instant; during a long burst of sends it reads
+   true on every look although each packet is taken at once. The transport
+   now counts acknowledgements (acl_data_acks), so the application can see
+   whether the radio core is still taking packets.
+
 The library lives in .pio/libdeps (not in git), so the fixes are applied there
 before each build. It is idempotent and fails the build if the library text
 is not what it expects, for example after a version change.
@@ -97,7 +116,15 @@ EDITS = {
                  "      return -1;\n"
                  "    }\n"
                  "    poll();\n"
-                 "  }\n", 1)],
+                 "  }\n", 1),
+                # See 7. in the docstring.
+                ("void HCIClass::end()\n"
+                 "{\n"
+                 "  HCITransport.end();\n",
+                 "void HCIClass::end()\n"
+                 "{\n"
+                 "  _pendingPkt = 0;  // patch_libraries.py: none survive a reset\n"
+                 "  HCITransport.end();\n", 1)],
     "HCI.h": [("  virtual int sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data);\n",
                "  virtual int sendAclPkt(uint16_t handle, uint8_t cid, uint8_t plen, void* data);\n"
                "  // patch_libraries.py: sendAclPkt() would not have to wait.\n"
@@ -116,7 +143,31 @@ EDITS = {
          "    if (!acl_data_on) {",
          "  for (unsigned long start = millis(); (millis() - start) < 250;) {\n"
          "    /* Wait for 250 ms max - if not return an error */\n"
-         "    if (!acl_data_on) {", 1)],
+         "    if (!acl_data_on) {", 1),
+        # See 8. in the docstring.
+        ("volatile bool acl_data_on; /* true : sending ACL data in progress, false : send is possible */\n",
+         "volatile bool acl_data_on; /* true : sending ACL data in progress, false : send is possible */\n"
+         "volatile uint32_t acl_data_acks; /* patch_libraries.py: packets taken by CPU2 */\n", 1),
+        ("   * - a local pool of buffer to store packets received from the stack\n"
+         "   */\n"
+         "  __disable_irq();\n"
+         "  acl_data_on = false;\n",
+         "   * - a local pool of buffer to store packets received from the stack\n"
+         "   */\n"
+         "  __disable_irq();\n"
+         "  ++acl_data_acks;\n"
+         "  acl_data_on = false;\n", 1),
+        # See 6. in the docstring.
+        ("        TL_BLE_SendAclData(NULL, 0); // unused parameters for now\n"
+         "        __disable_irq();\n"
+         "        acl_data_on = true; /* data being send */\n"
+         "        __enable_irq();\n",
+         "        // patch_libraries.py: set before the hand-over, so that the\n"
+         "        // acknowledgement cannot arrive first and be overwritten.\n"
+         "        __disable_irq();\n"
+         "        acl_data_on = true; /* data being send */\n"
+         "        __enable_irq();\n"
+         "        TL_BLE_SendAclData(NULL, 0); // unused parameters for now\n", 1)],
     "STM32_WPAN/app_conf_default.h": [
         ("#define BLE_MODULE_SHARED_MEM_BUFFER_SIZE 128\n",
          "#define BLE_MODULE_SHARED_MEM_BUFFER_SIZE 1024\n", 1)],

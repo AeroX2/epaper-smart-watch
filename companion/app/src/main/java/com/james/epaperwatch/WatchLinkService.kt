@@ -462,6 +462,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     }
 
     override fun onDisconnected() {
+        if (sessionActive) Log.i(TAG, "Session with the watch ended: link down")
         sessionActive = false
         secureSeenAt = 0L
         helloFlags = 0
@@ -581,6 +582,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
     private fun startSession() {
         sessionActive = true
+        Log.i(TAG, "Session with the watch started")
         link.markHealthy()
         setState(WatchState.Link.CONNECTED, "Connected")
         sendSessionState()
@@ -665,11 +667,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         if (!sessionActive) return
         // The alarm's own wake lock ends when this returns; the BLE writes this leads to
         // need a little longer. Released as soon as both are done.
-        try {
-            workWakeLock?.acquire(WORK_WAKE_MS)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Wake lock", e)
-        }
+        holdWorkLock()
         when (tag) {
             ALARM_TICK -> {
                 alarms.schedule(ALARM_TICK, tickIntervalMs())
@@ -683,18 +681,36 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         releaseWorkLockIfIdle()
     }
 
-    /** Let the CPU sleep again once the alarm's BLE writes are finished. */
+    /**
+     * Keeps the CPU awake until the queued messages are written and acknowledged (at most
+     * [WORK_WAKE_MS]). Without it a phone in Doze goes back to sleep as soon as the callback
+     * that queued a message returns: the write, the ACK and the retry timers then wait for
+     * the next wake-up, so a notification reached the watch minutes late or not at all.
+     */
+    private fun holdWorkLock() {
+        try {
+            workWakeLock?.acquire(WORK_WAKE_MS)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Wake lock", e)
+        }
+    }
+
+    /** Let the CPU sleep again once the BLE writes are finished. */
     private fun releaseWorkLockIfIdle() {
         if (channel.pendingCount == 0 && !calendar.loading) releaseWakeLock(workWakeLock)
     }
 
     /** Non-state messages: sent once, dropped if there is no session or a transfer runs. */
     private fun send(message: OutMessage) {
-        if (!sessionActive) return
+        if (!sessionActive) {
+            Log.i(TAG, "No session with the watch; not sending ${message.type}")
+            return
+        }
         if (ota.blocksTraffic) {
             Log.i(TAG, "Firmware transfer running; not sending ${message.type}")
             return
         }
+        holdWorkLock()
         channel.send(message)
     }
 
@@ -721,6 +737,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         }
         pendingState[key] = body
         dirtyState -= key
+        holdWorkLock()
         channel.send(message) { outcome, reason -> onStateResult(key, body, outcome, reason) }
     }
 
@@ -922,10 +939,15 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
 
         /** Send to the watch if a session is active; otherwise dropped (session start resyncs). */
         fun send(message: OutMessage) {
-            val service = instance ?: return
+            val service = instance
+            if (service == null) {
+                Log.i(TAG, "Link service not running; not sending ${message.type}")
+                return
+            }
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 service.send(message)
             } else {
+                service.holdWorkLock() // the CPU must still be awake when the post runs
                 service.handler.post { service.send(message) }
             }
         }
