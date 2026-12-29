@@ -121,6 +121,14 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     private val dozeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = logDozeState()
     }
+    /** Sleep as Android's alarm events: it requires a runtime receiver for them. */
+    private val sleepAsAndroidReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val action = intent.action ?: return
+            SendLog.add("Sleep as Android: ${action.substringAfterLast('.')}")
+            AlarmSync.onSleepAsAndroid(action)
+        }
+    }
     /** Until when [timerWakeLock] is held, on the elapsed-realtime clock. */
     private var timerHeldUntil = 0L
 
@@ -136,6 +144,7 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         initialized = true
         SendLog.add("Link service started, app ${appVersion()}")
         registerDozeLogging()
+        registerSleepAsAndroid()
 
         val power = getSystemService(PowerManager::class.java)
         otaWakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "epaperwatch:ota")
@@ -180,7 +189,10 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         )
         ringer.restoreVolumeIfLeftRaised()
         CameraRemote.sender = { message -> if (sessionActive) send(message) }
-        AlarmSync.sender = { message -> if (sessionActive) send(message) }
+        AlarmSync.sender = { message ->
+            if (sessionActive) send(message)
+            sessionActive
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -209,6 +221,10 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
         SendLog.add("Link service stopped")
         try {
             unregisterReceiver(dozeReceiver)
+        } catch (_: IllegalArgumentException) {
+        }
+        try {
+            unregisterReceiver(sleepAsAndroidReceiver)
         } catch (_: IllegalArgumentException) {
         }
         ota.shutdown()
@@ -626,6 +642,9 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     /** PROTOCOL.md "Session start" step 3, in order. */
     private fun sendSessionState() {
         clearStateTracking()
+        // Before NEXT_ALARM: the watch takes the stop for the alarm it has now, not for a
+        // snooze the phone has set since.
+        AlarmSync.sessionMessage()?.let(::send)
         for (key in STATE_KEYS) currentState(key)?.let { sendState(it, force = true) }
         sendCalendar()
         sendNotificationSnapshot()
@@ -748,6 +767,21 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
     private fun note(text: String) {
         Log.i(TAG, text)
         SendLog.add(text)
+    }
+
+    private fun registerSleepAsAndroid() {
+        val filter = IntentFilter().apply {
+            addAction(AlarmSync.SAA_ALARM_START)
+            addAction(AlarmSync.SAA_SNOOZED)
+            addAction(AlarmSync.SAA_DISMISSED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Sent by another app, so the receiver has to be exported.
+            registerReceiver(sleepAsAndroidReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(sleepAsAndroidReceiver, filter)
+        }
     }
 
     /**
