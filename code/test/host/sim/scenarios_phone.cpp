@@ -182,6 +182,26 @@ SCENARIO(alarmStoppedOnPhone, "phone-alarm-stopped-on-phone") {
   CHECK(!watch.app->model_.alarm_ringing);
 }
 
+// Snoozed on the phone (Sleep as Android): the phone's snoozed alarm can
+// reach the watch before ALARM_STOP. The stop ends this ring only; the
+// watch still rings with the phone when the snooze is over.
+SCENARIO(alarmSnoozedOnPhone, "phone-alarm-snoozed-on-phone") {
+  Watch watch;
+  watch.connectPhone();
+  const uint32_t alarm_utc = watch.utcNow() + 30;
+  CHECK(acked(watch.phoneSend("NEXT_ALARM|" + number(alarm_utc))));
+  CHECK(ringsOnTime(watch, alarm_utc));
+  const uint32_t phone_snooze_utc = watch.utcNow() + 600;
+  CHECK(acked(watch.phoneSend("NEXT_ALARM|" + number(phone_snooze_utc))));
+  CHECK(acked(watch.phoneSend("ALARM_STOP")));
+  CHECK(!watch.app->model_.alarm_ringing);
+  CHECK(ringsOnTime(watch, phone_snooze_utc));
+  CHECK(acked(watch.phoneSend("ALARM_STOP")));
+  CHECK(!watch.app->model_.alarm_ringing);
+  watch.run(120000);
+  CHECK(!watch.app->model_.alarm_ringing);
+}
+
 // With deep sleep allowed while connected the watch is in Stop 2 right up
 // to the alarm, and still rings on time.
 SCENARIO(alarmFromStop, "phone-alarm-rings-out-of-deep-sleep") {

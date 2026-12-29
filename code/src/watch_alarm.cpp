@@ -213,7 +213,13 @@ bool WatchAlarm::stopFromPhone(Print& out) {
   const uint32_t alarm_utc = pending_alarm_utc_ != 0
       ? pending_alarm_utc_ : model_.next_alarm_utc;
   pending_alarm_utc_ = 0;
-  if (model_.time_valid && alarm_utc != 0 && alarm_utc != rung_alarm_utc_) {
+  // A stop while the watch rings a phone alarm (or its snooze) is for that
+  // ring: next_alarm_utc may already be the phone's snooze, which must still
+  // ring here when it comes.
+  const bool ringing_phone_alarm =
+      model_.alarm_ringing && !model_.timer_ringing;
+  if (!ringing_phone_alarm && model_.time_valid && alarm_utc != 0 &&
+      alarm_utc != rung_alarm_utc_) {
     const int64_t ahead = static_cast<int64_t>(alarm_utc) - utcNow();
     if (ahead <= static_cast<int64_t>(PHONE_EARLY_S) &&
         -ahead <= static_cast<int64_t>(ALARM_LATE_LIMIT_S)) {

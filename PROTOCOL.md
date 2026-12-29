@@ -102,7 +102,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `CAMERA` | `state\|number\|detail` | The phone's camera screen for the watch's Camera app. `state`: `CLOSED`, `OPENING`, `READY`, `COUNTDOWN` (`number` = seconds), `SAVED` (`number` = photos since it opened) or `ERROR` (`detail`, ≤ 20 chars, e.g. `NO PERMISSION`, `CAMERA BUSY`, `TAP THE PHONE`, `PHOTO FAILED`). |
 | `REQUEST` | `what` | `STATUS` or `HISTORY`. |
 | `STEPS_RESET` | — | Reset today's step count. |
-| `ALARM_STOP` | — | The phone's ringing alarm ended on the phone (dismissed or snoozed there). The watch stops ringing for it (not a timer) and does not start for the phone alarm in the next 60 s, in case the phone rang a little earlier. A phone snooze comes back as the next `NEXT_ALARM`. |
+| `ALARM_STOP` | — | The phone's ringing alarm ended on the phone (dismissed or snoozed there). The watch stops ringing for it (not a timer) and does not start for the phone alarm in the next 60 s, in case the phone rang a little earlier. A phone snooze comes back as the next `NEXT_ALARM`. While the watch is not ringing it, the phone alarm due within the next 90 min (or up to 10 min ago) counts as rung (the phone rang early); while it rings, only that ring ends, since `NEXT_ALARM` may already be the phone's snooze. A stop that found no session is sent at the start of the next one (within 5 min), before `NEXT_ALARM`. |
 
 ## Watch → phone messages
 
