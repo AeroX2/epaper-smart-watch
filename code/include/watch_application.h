@@ -138,6 +138,9 @@ class WatchApplication {
 
   // Phone link session state (protocol v2).
   bool phone_session_ = false;      // HELLO received on this connection
+  // Vibration / quiet / tone changed on the watch and the phone has not yet
+  // echoed them back: the phone's (older) copy must not overwrite them.
+  bool settings_from_watch_ = false;
   uint32_t last_status_ms_ = 0;
   int16_t last_status_battery_ = -1;
   bool history_sending_ = false;

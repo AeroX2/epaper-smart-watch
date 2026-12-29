@@ -769,7 +769,7 @@ class MainActivity : Activity() {
             prefs.vibration = on
             pushSettings()
         }
-        quietSwitch = ui.switchRow("Quiet mode", "No buzzer or vibration for alerts") { _, on ->
+        quietSwitch = ui.switchRow("Quiet mode", "No buzzer for notifications, calls or alarms (vibration has its own switch)") { _, on ->
             if (rendering) return@switchRow
             prefs.quiet = on
             pushSettings()

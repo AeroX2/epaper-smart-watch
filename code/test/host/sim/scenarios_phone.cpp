@@ -619,6 +619,37 @@ SCENARIO(settingsFromWatch, "settings-changed-on-watch") {
   CHECK(watch.app->model_.alert_tone == 2);
 }
 
+// Quiet turned on at the watch while the phone is away survives the phone's
+// session-start SETTINGS (its older copy, which turned quiet back off and
+// let the next alarm beep). The watch re-sends its own; once the phone has
+// echoed them back, phone changes apply again.
+SCENARIO(settingsFromWatchOffline, "settings-changed-on-watch-offline") {
+  Watch watch;
+  watch.connectPhone();
+  CHECK(acked(watch.phoneSend("SETTINGS|1|0|2")));
+  sim::phoneDisconnect();
+  watch.run(1000);
+  watch.openApp(WatchScreen::Settings);
+  watch.press(Watch::NEXT);  // Bluetooth -> Quiet
+  watch.press(Watch::SELECT);
+  CHECK(watch.app->model_.quiet_mode);
+  CHECK(Watch::phoneGot("SETTINGS|1|1|2") == 0);  // nobody to tell
+
+  watch.connectPhone();
+  CHECK(watch.runUntil(
+      [] { return Watch::phoneGot("SETTINGS|1|1|2") >= 1; }, 2000));
+  const size_t sent = Watch::phoneGot("SETTINGS|1|1|2");
+  CHECK(acked(watch.phoneSend("SETTINGS|1|0|2")));  // the phone's old copy
+  CHECK(watch.app->model_.quiet_mode);
+  CHECK(watch.runUntil(
+      [sent] { return Watch::phoneGot("SETTINGS|1|1|2") > sent; }, 2000));
+
+  CHECK(acked(watch.phoneSend("SETTINGS|1|1|2")));  // the phone's echo
+  CHECK(watch.app->model_.quiet_mode);
+  CHECK(acked(watch.phoneSend("SETTINGS|1|0|2")));  // a change in the app
+  CHECK(!watch.app->model_.quiet_mode);
+}
+
 // ---- Stall detector in deep sleep -----------------------------------------
 
 // Pins what the firmware does today: the stall detector's 5 s deadline is

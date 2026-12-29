@@ -95,7 +95,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `EVENT` | `utc`, `title`(44) | Next calendar event starting within 24 h, `0|` = none. |
 | `SUN` | `rise`, `set` | Today's sunrise and sunset at the phone's last known location, in minutes after local midnight (`0`–`1439`, `set` at least 60 after `rise`, else `NAK\|seq\|PARSE`). Sent at session start and when the date or time zone changes; not sent without a location or on polar days and nights. The watch uses 06:00 / 18:00 until it gets one. |
 | `PHONE` | `battery`, `charging`, `dnd` | Phone battery %, `1`/`0` charging, `1`/`0` Do Not Disturb or Silent ringer active (silences both tone and vibration for notifications and calls on the watch). |
-| `SETTINGS` | `vibration`, `quiet`, `tone` | `vibration`/`quiet` `1`/`0`. `tone` = notification alert tone: `0` none, `1` Chirp, `2` Double, `3` Rise, `4` Fall, `5` Triple (missing = unchanged). Phone's stored copy wins at session start. Quiet mode silences the tone; vibration is governed by `vibration`. |
+| `SETTINGS` | `vibration`, `quiet`, `tone` | `vibration`/`quiet` `1`/`0`. `tone` = notification alert tone: `0` none, `1` Chirp, `2` Double, `3` Rise, `4` Fall, `5` Triple (missing = unchanged). The phone's stored copy wins at session start, unless the watch changed them meanwhile: then the watch ignores the phone's copy, re-sends its own, and takes phone values again once the phone has echoed its values back. Quiet mode silences the buzzer (notification tone, calls, alarms); vibration is governed by `vibration`. |
 | `BUTTONS` | `tl`, `tr`, `bl`, `br` | Button layout: the role of the top-left, top-right, bottom-left and bottom-right button, `0` Home/back, `1` Next, `2` Previous, `3` Select. Each role exactly once, else `NAK\|seq\|PARSE`. Stored in the watch's flash; the phone sends it at session start after `SETTINGS`. Corners as seen from the display: top-left SW5, top-right SW4, bottom-left SW2, bottom-right SW3. Default `0\|2\|3\|1` (top-left Home, top-right Previous, bottom-left Select, bottom-right Next). |
 | `TONE_PREVIEW` | `tone` | Play tone `1`–`5` once now (ignores quiet mode). |
 | `FIND_WATCH` | — | Watch alerts (vibrate + buzzer) for ~10 s or until any button. |
@@ -119,7 +119,7 @@ Phone → watch writes are not fragmented by the protocol: the ATT layer's prepa
 | `FIND_PHONE` | `on` | `1` start ringing the phone, `0` stop. |
 | `ALARM` | `action` | `DISMISS` or `SNOOZE`: the phone alarm was stopped or snoozed on the watch; the phone presses that button on its ringing alarm (or on one that starts within 60 s). The watch also snoozes itself for 5 min, and drops that snooze when the next `NEXT_ALARM` is within the hour (the phone's own snooze). |
 | `CAMERA` | `action\|delay` | `OPEN` the phone's camera screen, `SHUTTER` take a photo after `delay` seconds (0, 3 or 10), `CLOSE` it. The phone answers with `CAMERA` state messages. |
-| `SETTINGS` | `vibration`, `quiet`, `tone` | Sent when changed on the watch. |
+| `SETTINGS` | `vibration`, `quiet`, `tone` | Sent when changed on the watch, and after the next `HELLO` until the phone echoes the same values back as `SETTINGS` (its receipt). |
 
 ## Firmware update over Bluetooth (OTA)
 

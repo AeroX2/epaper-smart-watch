@@ -592,6 +592,9 @@ class WatchLinkService : Service(), GattLink.Listener, OtaManager.Host, LogDownl
                 prefs.vibration = m.int(0) == 1
                 prefs.quiet = m.int(1) == 1
                 if (m.has(2)) prefs.tone = m.int(2).coerceIn(0, 5)
+                // The echo is the watch's receipt: until it gets these values back it
+                // ignores ours, so a switch flipped on the watch survives a reconnect.
+                sendSettings()
                 WatchState.notifyChanged()
             }
             "OTA_STATE" -> {

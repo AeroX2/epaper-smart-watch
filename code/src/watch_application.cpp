@@ -886,10 +886,12 @@ void WatchApplication::applyUiAction(WatchUiAction action) {
         alarm_.stopCallAlert();
       }
       persistSettings();
+      settings_from_watch_ = true;
       sendSettings();
       break;
     case WatchUiAction::AlertToneChanged:
       persistSettings();
+      settings_from_watch_ = true;
       sendSettings();
       // Preview the new choice even in quiet mode: the wearer asked for it.
       alarm_.notifyAlert(false, model_.alert_tone);
@@ -1116,6 +1118,9 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       model_.find_phone_active = false;
       if (!ota_.transferActive()) {
         sendStatus();
+        if (settings_from_watch_) {
+          sendSettings();  // changed here while the phone was away
+        }
       }
       ota_.sendBootReport(Serial);
       model_.camera_state = CameraState::Closed;
@@ -1242,6 +1247,19 @@ bool WatchApplication::applyPhoneUpdate(const PhoneUpdate& update) {
       }
       return false;
     case PhoneUpdateType::Settings:
+      if (settings_from_watch_) {
+        // The phone echoes the watch's SETTINGS once it has them. Anything
+        // else is its older copy (session start pushes it): a quiet switch
+        // turned on here while the link was down came back off that way.
+        if ((n[0] != 0) == model_.vibration_on &&
+            (n[1] != 0) == model_.quiet_mode &&
+            (n[2] < 0 || n[2] == model_.alert_tone)) {
+          settings_from_watch_ = false;
+        } else {
+          sendSettings();
+        }
+        return false;
+      }
       model_.vibration_on = n[0] != 0;
       model_.quiet_mode = n[1] != 0;
       if (n[2] >= 0) {
